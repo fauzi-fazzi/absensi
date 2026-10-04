@@ -24,6 +24,15 @@ export function useFaceCamera(options: {
     let disposed = false;
     let ready = false;
     let busy = false;
+    let consecutiveErrors = 0;
+    let backendFallbackTried = false;
+    let loggedFirst = false;
+
+    const withTimeout = <T,>(p: Promise<T>, ms: number) =>
+      Promise.race([
+        p,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error("timeout")), ms)),
+      ]);
 
     const loop = async () => {
       if (disposed) return;
@@ -37,9 +46,38 @@ export function useFaceCamera(options: {
       if (ready && video && video.srcObject && !busy && !pausedRef.current) {
         busy = true;
         try {
-          const sample = await detectFace(video);
-          if (sample) onSampleRef.current(sample, assessQuality(video, sample));
-        } catch { /* frame gagal - lanjut */ }
+          const sample = await withTimeout(detectFace(video), 8000);
+          consecutiveErrors = 0;
+          if (sample) {
+            if (!loggedFirst) {
+              loggedFirst = true;
+              const backend = (window as any).faceapi?.tf?.getBackend?.();
+              console.log(`[faceattend] deteksi wajah aktif (backend: ${backend ?? "?"})`);
+            }
+            onSampleRef.current(sample, assessQuality(video, sample));
+          }
+        } catch (e: any) {
+          consecutiveErrors++;
+          const msg = String(e?.message ?? e);
+          if (!backendFallbackTried && /webgl|backend|context|shader/i.test(msg)) {
+            // WebGL bermasalah -> pindah ke CPU sekali (lebih lambat tapi jalan)
+            backendFallbackTried = true;
+            try {
+              const f = (window as any).faceapi;
+              await f.tf.setBackend("cpu");
+              await f.tf.ready();
+              console.warn("[faceattend] WebGL bermasalah, beralih ke backend CPU:", msg);
+              setMessage("Beralih ke mode kompatibilitas (CPU)...");
+            } catch (e2) {
+              console.error("[faceattend] gagal beralih ke CPU:", e2);
+            }
+          } else if (consecutiveErrors >= 3) {
+            console.error("[faceattend] deteksi wajah gagal:", msg);
+            setEngine("error");
+            setError(`Deteksi wajah gagal: ${msg}. Muat ulang halaman (Ctrl+Shift+R); bila berlanjut, coba browser Chromium terbaru.`);
+            setMessage(`Deteksi wajah gagal: ${msg}`);
+          }
+        }
         busy = false;
       }
       timer = setTimeout(loop, options.intervalMs ?? 130);

@@ -327,7 +327,13 @@ export class LivenessSession {
   update(sample: FaceSample): { passed: boolean; progress: number; hint: string } {
     if (this.done) return { passed: true, progress: 1, hint: "Selesai" };
     if (Date.now() - this.startedAt > 15_000) {
-      return { passed: false, progress: this.index / this.challenges.length, hint: "Waktu habis — ulangi" };
+      // Waktu habis: acak ulang tantangan agar pengguna bisa mencoba lagi (FR-LIV-02)
+      this.challenges = randomChallenges(this.challenges.length);
+      this.index = 0;
+      this.blinkPhase = "open";
+      this.turnFrames = 0;
+      this.startedAt = Date.now();
+      return { passed: false, progress: 0, hint: "Waktu habis — tantangan diulang" };
     }
     const ch = this.current;
     if (!ch) { this.done = true; return { passed: true, progress: 1, hint: "Selesai" }; }
