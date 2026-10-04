@@ -28,7 +28,13 @@ export function useFaceCamera(options: {
     const loop = async () => {
       if (disposed) return;
       const video = videoRef.current;
-      if (ready && video && !busy && !pausedRef.current) {
+      // Tempelkan stream saat elemen <video> sudah tersedia (halaman bisa merender
+      // video setelah fase loading, sehingga ref baru terisi belakangan).
+      if (video && stream && video.srcObject !== stream) {
+        video.srcObject = stream;
+        video.play().catch(() => {});
+      }
+      if (ready && video && video.srcObject && !busy && !pausedRef.current) {
         busy = true;
         try {
           const sample = await detectFace(video);
@@ -41,9 +47,16 @@ export function useFaceCamera(options: {
 
     (async () => {
       try {
+        if (!window.isSecureContext) {
+          throw new Error(
+            `Browser memblokir kamera pada koneksi tidak aman. Buka lewat https:// atau http://localhost — Anda saat ini di ${location.origin}. ` +
+            `Jika harus diakses dari perangkat lain (tablet kiosk), pasang HTTPS/reverse proxy terlebih dahulu.`,
+          );
+        }
         const f = await loadFaceEngine((m) => setMessage(m));
         if (!f) throw new Error("engine");
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Kamera tidak didukung browser ini.");
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Browser ini tidak menyediakan akses kamera (getUserMedia).");
+        setMessage("Meminta izin kamera...");
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false,
@@ -51,7 +64,7 @@ export function useFaceCamera(options: {
         const video = videoRef.current;
         if (video) {
           video.srcObject = stream;
-          await video.play().catch(() => {});
+          video.play().catch(() => {});
         }
         ready = true;
         setEngine("ready");
@@ -96,7 +109,7 @@ export function CameraView({ videoRef, message, tone = "neutral", overlay, child
   const messageColor = tone === "ok" ? "bg-emerald-600" : tone === "fail" ? "bg-red-600" : tone === "warn" ? "bg-amber-600" : "bg-slate-900/80";
   return (
     <div className={`relative overflow-hidden rounded-2xl bg-slate-900 ${className}`}>
-      <video ref={videoRef} playsInline muted className="h-full w-full object-cover" />
+      <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" />
       <div className={`scan-oval ${toneClass}`}><div /></div>
       {overlay}
       {message && (

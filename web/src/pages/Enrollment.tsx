@@ -141,7 +141,7 @@ export function EnrollmentPage() {
     }
   }, []);
 
-  const { videoRef, engine } = useFaceCamera({ onSample, paused: step !== "capture" });
+  const { videoRef, engine, message: engineMessage, error: engineError } = useFaceCamera({ onSample, paused: step !== "capture" });
   React.useEffect(() => { (window as any).__enrollVideo = videoRef.current; }, [videoRef.current, engine]);
 
   const submitConsent = async (approved: boolean) => {
@@ -250,7 +250,7 @@ export function EnrollmentPage() {
       {step === "capture" && (
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            <CameraView videoRef={videoRef} message={engine === "ready" ? msg : "Menyiapkan kamera..."} tone={tone} className="aspect-[4/3] w-full">
+            <CameraView videoRef={videoRef} message={engine === "ready" ? msg : (engineError ?? engineMessage)} tone={tone} className="aspect-[4/3] w-full">
               <div className="absolute inset-x-0 bottom-0 space-y-2 bg-gradient-to-t from-slate-900/90 to-transparent p-4">
                 <div className="flex items-center gap-3">
                   <span className="w-24 text-xs text-white/80">Pose {frames.length}/{POSES.length}</span>
