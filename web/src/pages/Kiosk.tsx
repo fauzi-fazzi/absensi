@@ -11,6 +11,7 @@ import {
   saveTemplateCache, syncPending, wipeAll, type TemplatePayload,
 } from "../lib/offline";
 import { fmtTime } from "../lib/format";
+import { canvasToDataUrl } from "../lib/image";
 import { Avatar, Badge, Card, Field, Spinner, StatCard } from "../components/ui";
 
 type KioskMode = "boot" | "register" | "running" | "error";
@@ -389,7 +390,7 @@ export function KioskPage() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(video, 0, 0, 160, 120);
-    return canvas.toDataURL("image/jpeg", 0.5);
+    return canvasToDataUrl(canvas, 0.6);
   }
 
   function beep(ok: boolean) {

@@ -28,7 +28,7 @@ function saveAttachment(base64: string | undefined): string | null {
   if (!m) return null;
   const buf = Buffer.from(m[3], "base64");
   if (buf.length > 3 * 1024 * 1024) return null;
-  const ext = m[1].includes("pdf") ? "pdf" : "jpg";
+  const ext = m[1].includes("pdf") ? "pdf" : m[1].includes("webp") ? "webp" : m[1].includes("png") ? "png" : "jpg";
   const name = `leave/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   writeFileSync(join(UPLOAD_DIR, name), buf);
   return name;

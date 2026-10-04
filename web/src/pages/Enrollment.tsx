@@ -9,6 +9,7 @@ import { useRoute, useToast } from "../lib/router";
 import { CameraView, useFaceCamera } from "../lib/useFaceCamera";
 import { EmptyState, Badge, Card, PageHeader, ProgressBar, Spinner } from "../components/ui";
 import { passiveLivenessScore, yawRatio, type FaceSample, type QualityResult } from "../lib/face";
+import { canvasToDataUrl } from "../lib/image";
 
 type Step = "loading" | "pick" | "consent" | "capture" | "review" | "held" | "done" | "error";
 
@@ -138,7 +139,7 @@ export function EnrollmentPage() {
         if (ctx) {
           const s = Math.min(video.videoWidth, video.videoHeight);
           ctx.drawImage(video, (video.videoWidth - s) / 2, (video.videoHeight - s) / 2, s, s, 0, 0, 240, 240);
-          const url = c.toDataURL("image/jpeg", 0.72);
+          const url = canvasToDataUrl(c, 0.82);
           thumbRef.current = url;
           setReviewThumb(url);
         }
@@ -186,7 +187,7 @@ export function EnrollmentPage() {
     const canvas = document.createElement("canvas");
     canvas.width = 320; canvas.height = 240;
     canvas.getContext("2d")?.drawImage(video, 0, 0, 320, 240);
-    setProfilePhoto(canvas.toDataURL("image/jpeg", 0.72));
+    setProfilePhoto(canvasToDataUrl(canvas, 0.82));
   };
 
   const submit = async () => {

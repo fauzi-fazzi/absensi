@@ -2,7 +2,7 @@
 import { all, get, insert, settingNum, run } from "../db/index.ts";
 import { base64ToEmbedding, cosineSimilarity, decryptEmbedding, l2normalize } from "../lib/crypto.ts";
 import { HttpError } from "../lib/http.ts";
-import { writeFileSync } from "node:fs";
+import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { UPLOAD_DIR } from "../config.ts";
 import { localDate } from "../lib/time.ts";
@@ -136,15 +136,28 @@ export function logScanAttempt(params: {
   } catch (e) { console.error("[scan-log]", e); }
 }
 
-/** Simpan bukti scan ringkas (thumbnail base64, maks 200KB) - FR-ATT-06. */
+function extFromMime(mime: string): string {
+  if (mime.includes("png")) return "png";
+  if (mime.includes("webp")) return "webp";
+  return "jpg";
+}
+
+/** Simpan bukti scan ringkas (thumbnail base64, maks 200KB) - FR-ATT-06. Format WebP/JPEG. */
 export function saveEvidence(base64: string | undefined, prefix: string): string | null {
   if (!base64 || typeof base64 !== "string") return null;
-  const m = base64.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/) || base64.match(/^([A-Za-z0-9+/=]+)$/);
-  const data = m ? m[2] ?? m[1] : null;
+  let data: string | null = null;
+  let ext = "jpg";
+  const m = base64.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+  if (m) {
+    data = m[2];
+    ext = extFromMime(m[1]);
+  } else if (/^[A-Za-z0-9+/=]+$/.test(base64)) {
+    data = base64;
+  }
   if (!data) return null;
   const buf = Buffer.from(data, "base64");
   if (buf.length > 200 * 1024) return null;
-  const name = `evidence/${prefix}-${Date.now()}.jpg`;
+  const name = `evidence/${prefix}-${Date.now()}.${ext}`;
   writeFileSync(join(UPLOAD_DIR, name), buf);
   return name;
 }
@@ -156,21 +169,25 @@ export function saveReviewThumb(employeeId: number, base64: string | undefined):
   if (!m) return null;
   const buf = Buffer.from(m[2], "base64");
   if (buf.length > 300 * 1024) return null;
-  const name = `enrollment/${employeeId}-${Date.now()}.jpg`;
+  const name = `enrollment/${employeeId}-${Date.now()}.${extFromMime(m[1])}`;
   writeFileSync(join(UPLOAD_DIR, name), buf);
   return name;
 }
 
-/** Simpan foto profil (FR-ENR-05, opsional dengan consent). */
+/** Simpan foto profil (FR-ENR-05, opsional dengan consent). Format WebP/JPEG. */
 export function saveProfilePhoto(employeeId: number, base64: string | undefined): string | null {
   if (!base64 || typeof base64 !== "string") return null;
   const m = base64.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);
   if (!m) return null;
   const buf = Buffer.from(m[2], "base64");
   if (buf.length > 1.5 * 1024 * 1024) return null;
-  const name = `profiles/${employeeId}.jpg`;
+  const old = get<{ photo_ref: string | null }>("SELECT photo_ref FROM employees WHERE id = ?", employeeId)?.photo_ref ?? null;
+  const name = `profiles/${employeeId}.${extFromMime(m[1])}`;
   writeFileSync(join(UPLOAD_DIR, name), buf);
   run("UPDATE employees SET photo_ref=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?", name, employeeId);
+  if (old && old !== name) {
+    try { unlinkSync(join(UPLOAD_DIR, old)); } catch { /* file lama mungkin sudah hilang */ }
+  }
   return name;
 }
 
