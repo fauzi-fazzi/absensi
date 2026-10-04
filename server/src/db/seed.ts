@@ -28,11 +28,12 @@ export async function seed(force = false) {
   }
   if (force) {
     console.log("[seed] menghapus data lama...");
+    run("PRAGMA defer_foreign_keys = ON");
     for (const table of [
       "audit_logs", "notifications", "refresh_tokens", "used_nonces", "export_jobs", "data_requests",
       "leave_approvals", "leave_requests", "scan_attempts", "attendance_logs", "device_codes", "devices",
       "field_assignments", "employee_locations", "shift_assignments", "face_templates", "consents",
-      "employees", "users", "shifts", "locations", "departments", "holidays",
+      "users", "employees", "shifts", "locations", "departments", "holidays",
     ]) {
       run(`DELETE FROM ${table}`);
     }

@@ -145,6 +145,7 @@ curl -s -X POST localhost:8787/api/sync/attendance -H 'x-device-token: <token>' 
 | GET | `/api/exports`, `/api/exports/:id/download` | user | Job export async |
 | GET | `/api/audit` | hrd+ | Audit log (append-only) |
 | GET/PUT | `/api/settings` | hrd+ / superadmin | Threshold, liveness, retensi, dsb. |
+| POST | `/api/admin/reset-data` | superadmin | Reset semua data (factory reset). Body `{password, confirm:"HAPUS SEMUA DATA", reseed:true\|false}`; audit log dipertahankan |
 | GET/POST | `/api/notifications`, `/api/notifications/read` | user | In-app |
 | POST/GET | `/api/privacy/requests` | user | Hak subjek data |
 | POST | `/api/privacy/requests/:id/process` | hrd+ | Proses (delete → hapus template + revoke consent) |

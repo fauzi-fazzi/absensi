@@ -1,9 +1,9 @@
 /** Pengaturan sistem (FR-DSH-11, US-S02/S03). Hanya Super Admin yang dapat mengubah. */
 import { useCallback, useEffect, useState } from "react";
 import { api, errMsg } from "../lib/api";
-import { useToast } from "../lib/router";
+import { navigate, useToast } from "../lib/router";
 import { can, useAuth } from "../lib/auth";
-import { Card, Field, PageHeader, Spinner } from "../components/ui";
+import { Card, Field, Modal, PageHeader, Spinner } from "../components/ui";
 import { fmtDateTime } from "../lib/format";
 
 type SettingItem = { key: string; value: string; updated_at: string };
@@ -77,7 +77,7 @@ const GROUPS: Group[] = [
 ];
 
 export function SettingsPage() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { toast } = useToast();
   const editable = can(user, "superadmin");
 
@@ -88,6 +88,11 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirm, setResetConfirm] = useState("");
+  const [resetReseed, setResetReseed] = useState(true);
+  const [resetBusy, setResetBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -133,6 +138,22 @@ export function SettingsPage() {
       toast(errMsg(e), "error");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const doReset = async () => {
+    setResetBusy(true);
+    try {
+      const data = await api<{ mode: string; message: string }>("/api/admin/reset-data", {
+        body: { password: resetPassword, confirm: resetConfirm, reseed: resetReseed },
+      });
+      toast(data.message, "success");
+      setResetOpen(false);
+      setTimeout(async () => { await logout(); navigate("/login", true); }, 1500);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -201,6 +222,75 @@ export function SettingsPage() {
           ))}
         </div>
       )}
+      {editable && (
+        <Card className="card-pad mt-4 !border-red-200">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-semibold text-red-700">Zona Berbahaya</h2>
+              <p className="mt-1 max-w-2xl text-sm text-slate-600">
+                Reset seluruh data aplikasi: karyawan, absensi, template wajah, perangkat kiosk, izin/cuti, laporan, dan pengaturan.
+                <b> Audit log dipertahankan</b> sebagai jejak kepatuhan. Tindakan ini tidak dapat dibatalkan.
+              </p>
+            </div>
+            <button className="btn-danger" onClick={() => { setResetOpen(true); setResetPassword(""); setResetConfirm(""); setResetReseed(true); }}>
+              Reset Semua Data
+            </button>
+          </div>
+        </Card>
+      )}
+
+      <Modal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        title="⚠️ Reset Semua Data"
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setResetOpen(false)}>Batal</button>
+            <button
+              className="btn-danger"
+              disabled={resetBusy || resetConfirm.trim().toUpperCase() !== "HAPUS SEMUA DATA" || !resetPassword}
+              onClick={doReset}
+            >
+              {resetBusy ? "Mereset..." : "Ya, Reset Semua Data"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+            Semua data berikut akan <b>dihapus permanen</b>: karyawan & akun, riwayat absensi, log scan, template wajah & consent,
+            perangkat kiosk, shift, lokasi, izin/cuti, notifikasi, export, dan pengaturan (kembali ke default).
+            Audit log tetap disimpan. Anda akan keluar otomatis setelah proses selesai.
+          </div>
+
+          <Field label="Mode Reset">
+            <div className="space-y-2">
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50">
+                <input type="radio" className="mt-0.5" checked={resetReseed} onChange={() => setResetReseed(true)} />
+                <span className="text-sm">
+                  <b>Isi ulang dengan data demo</b>
+                  <span className="block text-xs text-slate-500">16 karyawan contoh, shift, lokasi, riwayat absensi. Login: superadmin@demo.local / demo1234.</span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 hover:bg-slate-50">
+                <input type="radio" className="mt-0.5" checked={!resetReseed} onChange={() => setResetReseed(false)} />
+                <span className="text-sm">
+                  <b>Kosongkan tanpa data demo</b>
+                  <span className="block text-xs text-slate-500">Mulai dari nol untuk go-live. Akun Super Admin Anda dipertahankan agar tidak terkunci.</span>
+                </span>
+              </label>
+            </div>
+          </Field>
+
+          <Field label='Ketik "HAPUS SEMUA DATA" untuk konfirmasi'>
+            <input className="input font-mono" value={resetConfirm} onChange={(e) => setResetConfirm(e.target.value)} placeholder="HAPUS SEMUA DATA" />
+          </Field>
+
+          <Field label="Password akun Anda" hint="Diperlukan untuk memverifikasi identitas Super Admin.">
+            <input type="password" className="input" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} placeholder="••••••••" />
+          </Field>
+        </div>
+      </Modal>
     </div>
   );
 }

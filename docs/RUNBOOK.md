@@ -100,7 +100,22 @@ Checklist sebelum rilis besar:
 5. Percobaan injeksi kamera (emulator, virtual camera, webdriver).
 Target APCER ≤ 1%; catat hasil, perbarui `liveness_threshold`, dan simpan laporan bersama approval rilis.
 
-## 10. Troubleshooting Cepat
+## 10. Factory Reset (Super Admin)
+
+Menu: **Pengaturan → Zona Berbahaya → Reset Semua Data**.
+
+Dua mode:
+- **Isi ulang dengan data demo** — seluruh data dihapus lalu diisi 16 karyawan contoh, shift, lokasi, riwayat absensi. Login demo dipulihkan (`superadmin@demo.local / demo1234`).
+- **Kosongkan tanpa data demo** — mulai dari nol untuk go-live. Akun Super Admin yang melakukan reset **dipertahankan** (beserta MFA) agar tidak terkunci.
+
+Yang dihapus: karyawan & akun, absensi, log scan, template wajah & consent, perangkat kiosk, shift, lokasi, izin/cuti, notifikasi, export, data request, dan file upload. Pengaturan kembali ke default.
+Yang **dipertahankan**: `audit_logs` (append-only, tercatat `system.reset_data_started` & `system.reset_data_completed`), `data/.secrets.json` (kunci JWT/enkripsi).
+
+Pengaman: wajib mengetik `HAPUS SEMUA DATA`, verifikasi password akun, rate limit 5/menit, dan sesi otomatis logout setelah reset.
+
+**Sebelum reset di produksi:** jalankan backup (bagian 2), pastikan tidak ada kiosk yang sedang mengantre sync, dan beri tahu pengguna. Setelah reset, perangkat kiosk perlu registrasi ulang (kode baru) dan karyawan perlu enrollment ulang.
+
+## 11. Troubleshooting Cepat
 
 | Masalah | Penyebab umum | Solusi |
 |---|---|---|
