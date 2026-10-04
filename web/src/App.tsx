@@ -28,6 +28,7 @@ import { ReportsPage } from "./pages/Reports";
 import { ExportsPage } from "./pages/Exports";
 import { AuditPage } from "./pages/Audit";
 import { SettingsPage } from "./pages/Settings";
+import { UsersPage } from "./pages/Users";
 import { NotFoundPage } from "./pages/NotFound";
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -88,6 +89,7 @@ export function App() {
     if (path === "/reports") return <ReportsPage />;
     if (path === "/exports") return <ExportsPage />;
     if (path === "/audit") return <AuditPage />;
+    if (path === "/users") return <UsersPage />;
     if (path === "/settings") return <SettingsPage />;
     const detail = matchRoute(path, "/employees/:id");
     if (detail) return <EmployeeDetailPage id={Number(detail.id)} />;

@@ -213,6 +213,23 @@ describe("status kehadiran & shift (FR-ATT-03/07/08)", () => {
     expect(bal.remaining).toBe(Number(setting("leave_annual_quota")) - 3);
     run("DELETE FROM leave_requests WHERE id = ?", id);
   });
+  test("rotasi shift bergantian: pola berulang & prioritas di atas penugasan biasa", () => {
+    const shift2 = insert("shifts", { name: "Test Siang", start_time: "15:00", end_time: "23:00", tolerance_min: 10, break_min: 60, crosses_midnight: 0, timezone: TZ });
+    // Penugasan shift biasa (harus kalah prioritas oleh rotasi)
+    insert("shift_assignments", { employee_id: emp2Id, shift_id: shift2, effective_from: "2026-09-01", effective_to: null });
+    const rotId = insert("shift_rotations", {
+      name: "Rotasi Uji", pattern: JSON.stringify([{ shift_id: shiftId, days: 2 }, { shift_id: shift2, days: 2 }]),
+    });
+    insert("rotation_assignments", { employee_id: emp2Id, rotation_id: rotId, start_date: "2026-10-01", end_date: null });
+    expect(resolveShift(emp2Id, "2026-10-01").id).toBe(shiftId);   // hari ke-1 -> shift 1
+    expect(resolveShift(emp2Id, "2026-10-02").id).toBe(shiftId);   // hari ke-2 -> shift 1
+    expect(resolveShift(emp2Id, "2026-10-03").id).toBe(shift2);    // hari ke-3 -> shift 2
+    expect(resolveShift(emp2Id, "2026-10-05").id).toBe(shiftId);   // putaran berulang
+    expect(resolveShift(emp2Id, "2026-09-30").id).toBe(shift2);    // sebelum rotasi -> penugasan biasa
+    run("DELETE FROM rotation_assignments WHERE employee_id = ?", emp2Id);
+    run("DELETE FROM shift_rotations WHERE id = ?", rotId);
+    run("DELETE FROM shift_assignments WHERE employee_id = ?", emp2Id);
+  });
 });
 
 describe("RBAC (FR-DSH-08)", () => {

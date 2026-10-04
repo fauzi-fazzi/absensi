@@ -122,6 +122,24 @@ CREATE TABLE IF NOT EXISTS shift_assignments (
 );
 CREATE INDEX IF NOT EXISTS idx_shift_assign_emp ON shift_assignments(employee_id, effective_from);
 
+-- Rotasi shift bergantian: pola berulang (mis. Pagi 7 hari -> Siang 7 hari -> Malam 7 hari)
+CREATE TABLE IF NOT EXISTS shift_rotations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT UNIQUE NOT NULL,
+  pattern TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS rotation_assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  rotation_id INTEGER NOT NULL REFERENCES shift_rotations(id),
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_rotation_emp ON rotation_assignments(employee_id, start_date);
+
 CREATE TABLE IF NOT EXISTS devices (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,

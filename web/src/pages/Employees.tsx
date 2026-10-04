@@ -262,6 +262,26 @@ function EmployeeForm({
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [localDepartments, setLocalDepartments] = useState<Department[]>(departments);
+  const [positions, setPositions] = useState<string[]>([]);
+  const [newDeptOpen, setNewDeptOpen] = useState(false);
+  const [newDept, setNewDept] = useState({ code: "", name: "" });
+
+  useEffect(() => {
+    api<{ items: string[] }>("/api/positions").then((d) => setPositions(d.items)).catch(() => {});
+  }, []);
+
+  const addDepartment = async () => {
+    if (!newDept.code.trim() || !newDept.name.trim()) { toast("Kode dan nama departemen wajib diisi", "error"); return; }
+    try {
+      const data = await api<{ id: number }>("/api/departments", { body: { code: newDept.code.trim(), name: newDept.name.trim() } });
+      setLocalDepartments((prev) => [...prev, { id: data.id, code: newDept.code.trim().toUpperCase(), name: newDept.name.trim() }]);
+      set({ department_id: String(data.id) });
+      setNewDeptOpen(false);
+      setNewDept({ code: "", name: "" });
+      toast("Departemen ditambahkan", "success");
+    } catch (e) { toast(errMsg(e), "error"); }
+  };
 
   const set = (patch: Partial<typeof EMPTY_FORM>) => setForm((f) => ({ ...f, ...patch }));
   const toggleLocation = (id: number) =>
@@ -290,19 +310,28 @@ function EmployeeForm({
   };
 
   return (
+    <>
     <form onSubmit={submit} className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="NIP *"><input className="input" required value={form.nip} onChange={(e) => set({ nip: e.target.value })} /></Field>
         <Field label="Nama Lengkap *"><input className="input" required value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label="Email"><input className="input" type="email" value={form.email} onChange={(e) => set({ email: e.target.value })} /></Field>
         <Field label="Telepon"><input className="input" value={form.phone} onChange={(e) => set({ phone: e.target.value })} /></Field>
-        <Field label="Jabatan"><input className="input" value={form.position} onChange={(e) => set({ position: e.target.value })} /></Field>
+        <Field label="Jabatan" hint="Ketik jabatan baru atau pilih dari daftar">
+          <input className="input" list="positions-list" value={form.position} onChange={(e) => set({ position: e.target.value })} placeholder="cth: Operator Produksi" />
+          <datalist id="positions-list">
+            {positions.map((p) => <option key={p} value={p} />)}
+          </datalist>
+        </Field>
         <Field label="Tanggal Masuk"><input className="input" type="date" value={form.join_date} onChange={(e) => set({ join_date: e.target.value })} /></Field>
         <Field label="Departemen">
-          <select className="input" value={form.department_id} onChange={(e) => set({ department_id: e.target.value })}>
-            <option value="">- Tanpa departemen -</option>
-            {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
+          <div className="flex gap-2">
+            <select className="input" value={form.department_id} onChange={(e) => set({ department_id: e.target.value })}>
+              <option value="">- Tanpa departemen -</option>
+              {localDepartments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+            <button type="button" className="btn-secondary !px-3" title="Tambah departemen baru" onClick={() => setNewDeptOpen(true)}>+</button>
+          </div>
         </Field>
         <Field label="Atasan Langsung">
           <select className="input" value={form.manager_id} onChange={(e) => set({ manager_id: e.target.value })}>
@@ -354,5 +383,27 @@ function EmployeeForm({
         <button className="btn-primary" disabled={saving || (form.create_account && !form.email)}>{saving ? "Menyimpan..." : "Simpan"}</button>
       </div>
     </form>
+
+      <Modal
+        open={newDeptOpen}
+        onClose={() => setNewDeptOpen(false)}
+        title="Tambah Departemen Baru"
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setNewDeptOpen(false)}>Batal</button>
+            <button className="btn-primary" onClick={addDepartment}>Simpan Departemen</button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="Kode" hint="Singkatan unik, cth: MKT, PRD, FIN">
+            <input className="input uppercase" value={newDept.code} onChange={(e) => setNewDept({ ...newDept, code: e.target.value })} placeholder="FIN" />
+          </Field>
+          <Field label="Nama Departemen">
+            <input className="input" value={newDept.name} onChange={(e) => setNewDept({ ...newDept, name: e.target.value })} placeholder="Finance" />
+          </Field>
+        </div>
+      </Modal>
+    </>
   );
 }

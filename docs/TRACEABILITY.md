@@ -65,13 +65,13 @@ Legenda: ✅ terimplementasi · ◐ sebagian (lihat catatan) · ⏳ belum (roadm
 | ID | Status | Implementasi |
 |---|---|---|
 | FR-DSH-01 | ✅ | Dashboard ringkasan + SSE `/api/events` (polling fallback ≤ 30 s) |
-| FR-DSH-02 | ✅ | CRUD shift + penugasan massal + shift lintas hari |
+| FR-DSH-02 | ✅ | CRUD shift + penugasan massal + shift lintas hari + **rotasi shift bergantian** (pola berulang otomatis, prioritas di atas penugasan biasa) |
 | FR-DSH-03 | ✅ | Manajemen karyawan, departemen, atasan, status, enrollment, lokasi |
 | FR-DSH-04 | ✅ | Log scan dengan filter, skor, alasan gagal, peta (koordinat + OSM) |
 | FR-DSH-05 | ✅ | Antrean approval multi-level + komentar + riwayat |
 | FR-DSH-06 | ✅ | Rekap harian/bulanan, keterlambatan, lembur, alpa, siap-payroll |
 | FR-DSH-07 | ✅ | Export CSV/XLSX/PDF; > 2000 baris otomatis async + notifikasi & unduhan |
-| FR-DSH-08 | ✅ | RBAC scope (self/departemen/semua) di semua endpoint |
+| FR-DSH-08 | ✅ | RBAC scope (self/departemen/semua) di semua endpoint + **manajemen pengguna & role permission** oleh Super Admin (ubah peran, reset password, matriks izin) |
 | FR-DSH-09 | ✅ | Panel anomali: pending review, scan gagal, override, pelanggar berulang |
 | FR-DSH-10 | ✅ | Monitoring perangkat: online, last sync, antrean, kamera, versi |
 | FR-DSH-11 | ◐ | Notifikasi in-app; push/email = roadmap |

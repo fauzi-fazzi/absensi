@@ -33,7 +33,8 @@ curl -s -X POST localhost:8787/api/auth/login -H 'content-type: application/json
 |---|---|---|---|
 | GET | `/api/departments` | user | Daftar + jumlah karyawan |
 | POST | `/api/departments` | hrd+ | `{code,name}` |
-| GET | `/api/employees` | user (scope) | Filter: `search, department_id, status, enrollment_status, page, limit` |
+| GET | `/api/positions` | user | Daftar jabatan unik (untuk autocomplete; jabatan baru bisa diketik manual) |
+| GET/POST | `/api/employees` | user (scope) / hrd+ | Filter: `search, department_id, status, enrollment_status, page, limit` |
 | POST | `/api/employees` | hrd+ | Buat karyawan; opsional `create_account,role,password,location_ids` → password sementara |
 | GET/PUT | `/api/employees/:id` | scope / hrd+ | Detail (lokasi, shift, template, consent, statistik) / update |
 | POST | `/api/employees/:id/status` | hrd+ | `{status: active\|inactive\|resigned, resign_date?}` |
@@ -115,6 +116,8 @@ curl -s -X POST localhost:8787/api/sync/attendance -H 'x-device-token: <token>' 
 |---|---|---|
 | GET/POST/PUT/DELETE | `/api/shifts`, `/api/shifts/:id` | user / hrd+ |
 | GET/POST/DELETE | `/api/shift-assignments` | user / hrd+ (`employee_ids[]`, `shift_id`, `effective_from/to`) |
+| GET/POST/DELETE | `/api/shift-rotations` | user / hrd+ | Pola rotasi shift bergantian `{name, pattern:[{shift_id,days}]}` |
+| GET/POST/DELETE | `/api/rotation-assignments` | user / hrd+ | Penugasan rotasi `{rotation_id, employee_ids[], start_date, end_date?}` |
 | GET/POST/PUT | `/api/locations`, `/api/locations/:id` | user / hrd+ |
 | GET/POST | `/api/locations/:id/employees` | hrd+ (`{employee_ids, mode:"replace"\|"add"}`) |
 | GET/POST/DELETE | `/api/field-assignments` | user / manager+ |
@@ -146,6 +149,11 @@ curl -s -X POST localhost:8787/api/sync/attendance -H 'x-device-token: <token>' 
 | GET | `/api/audit` | hrd+ | Audit log (append-only) |
 | GET/PUT | `/api/settings` | hrd+ / superadmin | Threshold, liveness, retensi, dsb. |
 | POST | `/api/admin/reset-data` | superadmin | Reset semua data (factory reset). Body `{password, confirm:"HAPUS SEMUA DATA", reseed:true\|false}`; audit log dipertahankan |
+| GET | `/api/admin/users` | superadmin | Daftar akun (search, role, status) |
+| POST | `/api/admin/users` | superadmin | Buat akun `{employee_id?, email, role, password?}` → password sementara |
+| PATCH | `/api/admin/users/:id` | superadmin | Ubah peran / aktif-nonaktif (guard: self & Super Admin terakhir) |
+| POST | `/api/admin/users/:id/reset-password` | superadmin | Password sementara baru + putus semua sesi |
+| GET | `/api/admin/permissions` | superadmin | Matriks hak akses per peran |
 | GET/POST | `/api/notifications`, `/api/notifications/read` | user | In-app |
 | POST/GET | `/api/privacy/requests` | user | Hak subjek data |
 | POST | `/api/privacy/requests/:id/process` | hrd+ | Proses (delete → hapus template + revoke consent) |

@@ -26,6 +26,7 @@ import { adminRoutes } from "./routes/admin.ts";
 import { notificationRoutes } from "./routes/notifications.ts";
 import { holidayRoutes } from "./routes/holidays.ts";
 import { privacyRoutes } from "./routes/privacy.ts";
+import { userRoutes } from "./routes/users.ts";
 import { seed } from "./db/seed.ts";
 import { startRetentionJob } from "./jobs/retention.ts";
 import { existsSync, statSync } from "node:fs";
@@ -42,7 +43,7 @@ const router = new Router();
 for (const r of [
   authRoutes, employeeRoutes, enrollmentRoutes, attendanceRoutes, kioskRoutes, syncRoutes,
   deviceRoutes, shiftRoutes, locationRoutes, leaveRoutes, dashboardRoutes, reportRoutes,
-  adminRoutes, notificationRoutes, holidayRoutes, privacyRoutes,
+  adminRoutes, notificationRoutes, holidayRoutes, privacyRoutes, userRoutes,
 ]) {
   router.routes.push(...r.routes);
 }

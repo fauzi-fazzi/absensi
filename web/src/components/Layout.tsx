@@ -74,6 +74,7 @@ const NAV: NavSection[] = [
       { to: "/exports", label: "Export Saya", icon: "file", min: "employee" },
       { to: "/devices", label: "Perangkat Kiosk", icon: "device", min: "hrd" },
       { to: "/audit", label: "Audit Log", icon: "shield", min: "hrd" },
+      { to: "/users", label: "Pengguna & Role", icon: "user", min: "superadmin" },
       { to: "/settings", label: "Pengaturan", icon: "settings", min: "hrd" },
       { to: "/my-privacy", label: "Privasi Saya", icon: "shield", min: "employee" },
       { to: "/profile", label: "Profil", icon: "user", min: "employee" },

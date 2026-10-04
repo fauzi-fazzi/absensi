@@ -7,6 +7,7 @@ import {
   Badge, Card, ConfirmButton, EmptyState, Field, Modal, PageHeader, Spinner,
 } from "../components/ui";
 import { fmtDate, todayLocal } from "../lib/format";
+import { ShiftRotations } from "../components/ShiftRotations";
 
 type Shift = {
   id: number; name: string; start_time: string; end_time: string; tolerance_min: number;
@@ -183,6 +184,8 @@ export function ShiftsPage() {
           )}
         </div>
       </Card>
+
+      <ShiftRotations shifts={shifts} />
 
       <Modal open={showForm} onClose={() => setShowForm(false)} title={editing ? "Edit Shift" : "Shift Baru"}>
         <ShiftForm

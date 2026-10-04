@@ -27,8 +27,42 @@ export function employeeTimezone(employeeId: number): string {
   return row?.tz || setting("company_timezone") || "Asia/Jakarta";
 }
 
-/** Shift yang berlaku untuk karyawan pada tanggal lokal tertentu. */
+/** Shift yang berlaku untuk karyawan pada tanggal lokal tertentu.
+ *  Prioritas: (1) rotasi shift bergantian, (2) penugasan shift biasa, (3) shift default. */
 export function resolveShift(employeeId: number, dateStr: string): Shift {
+  const rot = get<any>(
+    `SELECT ra.start_date, sr.pattern FROM rotation_assignments ra
+     JOIN shift_rotations sr ON sr.id = ra.rotation_id
+     WHERE ra.employee_id = ? AND ra.start_date <= ? AND (ra.end_date IS NULL OR ra.end_date >= ?)
+     ORDER BY ra.start_date DESC LIMIT 1`,
+    employeeId, dateStr, dateStr,
+  );
+  if (rot) {
+    try {
+      const pattern: { shift_id: number; days: number }[] = JSON.parse(rot.pattern);
+      const steps = pattern.map((p) => ({ shift_id: Number(p.shift_id), days: Math.max(1, Number(p.days) || 1) })).filter((p) => p.shift_id);
+      const cycle = steps.reduce((a, p) => a + p.days, 0);
+      if (cycle > 0) {
+        let pos = Math.max(0, daysBetween(rot.start_date, dateStr) - 1) % cycle;
+        let shiftId: number | null = null;
+        for (const p of steps) {
+          if (pos < p.days) { shiftId = p.shift_id; break; }
+          pos -= p.days;
+        }
+        if (shiftId) {
+          const row = get<any>("SELECT * FROM shifts WHERE id = ?", shiftId);
+          if (row) {
+            return {
+              id: row.id, name: row.name, start_time: row.start_time, end_time: row.end_time,
+              tolerance_min: row.tolerance_min, break_min: row.break_min,
+              crosses_midnight: row.crosses_midnight, timezone: row.timezone || FALLBACK_SHIFT.timezone,
+            };
+          }
+        }
+      }
+    } catch { /* pola tidak valid -> lanjut ke penugasan biasa */ }
+  }
+
   const row = get<any>(
     `SELECT s.* FROM shift_assignments sa JOIN shifts s ON s.id = sa.shift_id
      WHERE sa.employee_id = ? AND sa.effective_from <= ?

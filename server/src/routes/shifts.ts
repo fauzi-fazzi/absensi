@@ -100,3 +100,99 @@ shiftRoutes.delete("/api/shift-assignments/:id", async (ctx) => {
   audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "shift.unassigned", objectType: "shift_assignment", objectId: id, ip: ctx.ip });
   return ctx.json({ ok: true });
 }, { auth: "user" });
+
+/* ------------------- Rotasi shift bergantian (FR-DSH-02) ------------------ */
+
+function parseRotation(r: any) {
+  let pattern: any[] = [];
+  try { pattern = JSON.parse(r.pattern); } catch { pattern = []; }
+  const shifts = all<any>("SELECT id, name, start_time, end_time FROM shifts");
+  const map = new Map(shifts.map((s: any) => [s.id, s]));
+  const steps = pattern.map((p: any) => ({
+    shift_id: Number(p.shift_id),
+    days: Number(p.days),
+    shift_name: map.get(Number(p.shift_id))?.name ?? "(shift dihapus)",
+    start_time: map.get(Number(p.shift_id))?.start_time ?? "-",
+    end_time: map.get(Number(p.shift_id))?.end_time ?? "-",
+  }));
+  return { ...r, steps, cycle_days: steps.reduce((a, s) => a + (Number(s.days) || 0), 0) };
+}
+
+shiftRoutes.get("/api/shift-rotations", async (ctx) => {
+  const rows = all<any>("SELECT * FROM shift_rotations ORDER BY name");
+  return ctx.json({ items: rows.map(parseRotation) });
+}, { auth: "user" });
+
+shiftRoutes.post("/api/shift-rotations", async (ctx) => {
+  requireRole(ctx.user, ["hrd", "superadmin"]);
+  const body = await ctx.body();
+  requireFields(body, ["name", "pattern"]);
+  const pattern: any[] = Array.isArray(body.pattern) ? body.pattern : [];
+  if (pattern.length < 2) throw new HttpError(422, "Pola rotasi minimal terdiri dari 2 langkah shift.", "validation_error");
+  for (const step of pattern) {
+    if (!step.shift_id || !(Number(step.days) >= 1)) throw new HttpError(422, "Setiap langkah memerlukan shift dan jumlah hari minimal 1.", "validation_error");
+    if (!get("SELECT id FROM shifts WHERE id = ?", Number(step.shift_id))) throw new HttpError(404, `Shift #${step.shift_id} tidak ditemukan.`, "not_found");
+  }
+  try {
+    const id = insert("shift_rotations", {
+      name: String(body.name).slice(0, 80),
+      pattern: JSON.stringify(pattern.map((s: any) => ({ shift_id: Number(s.shift_id), days: Math.max(1, Number(s.days)) }))),
+    });
+    audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "rotation.created", objectType: "shift_rotation", objectId: id, detail: { name: body.name, pattern }, ip: ctx.ip });
+    return ctx.json({ id, ok: true }, 201);
+  } catch {
+    throw new HttpError(409, "Nama rotasi sudah digunakan.", "duplicate");
+  }
+}, { auth: "user" });
+
+shiftRoutes.delete("/api/shift-rotations/:id", async (ctx) => {
+  requireRole(ctx.user, ["hrd", "superadmin"]);
+  const id = Number(ctx.params.id);
+  const used = get<{ n: number }>("SELECT COUNT(*) n FROM rotation_assignments WHERE rotation_id = ?", id)?.n ?? 0;
+  if (used) throw new HttpError(409, "Rotasi masih dipakai pada penugasan karyawan. Hapus penugasan terlebih dahulu.", "rotation_in_use");
+  run("DELETE FROM shift_rotations WHERE id = ?", id);
+  audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "rotation.deleted", objectType: "shift_rotation", objectId: id, ip: ctx.ip });
+  return ctx.json({ ok: true });
+}, { auth: "user" });
+
+shiftRoutes.get("/api/rotation-assignments", async (ctx) => {
+  const conds: string[] = ["1=1"];
+  const params: any[] = [];
+  if (ctx.query.get("employee_id")) { conds.push("ra.employee_id = ?"); params.push(Number(ctx.query.get("employee_id"))); }
+  if (ctx.user!.role === "employee") { conds.push("ra.employee_id = ?"); params.push(ctx.user!.employeeId ?? -1); }
+  const rows = all<any>(
+    `SELECT ra.*, sr.name AS rotation_name, e.name AS employee_name, e.nip
+     FROM rotation_assignments ra
+     JOIN shift_rotations sr ON sr.id = ra.rotation_id
+     JOIN employees e ON e.id = ra.employee_id
+     WHERE ${conds.join(" AND ")} ORDER BY ra.start_date DESC LIMIT 500`, ...params);
+  return ctx.json({ items: rows });
+}, { auth: "user" });
+
+shiftRoutes.post("/api/rotation-assignments", async (ctx) => {
+  requireRole(ctx.user, ["hrd", "superadmin"]);
+  const body = await ctx.body();
+  requireFields(body, ["rotation_id", "start_date"]);
+  const ids: number[] = Array.isArray(body.employee_ids) && body.employee_ids.length
+    ? body.employee_ids.map(Number)
+    : (body.employee_id ? [Number(body.employee_id)] : []);
+  if (!ids.length) throw new HttpError(422, "Pilih minimal satu karyawan.", "validation_error");
+  if (!get("SELECT id FROM shift_rotations WHERE id = ?", Number(body.rotation_id))) throw new HttpError(404, "Rotasi tidak ditemukan.", "not_found");
+  for (const employeeId of ids) {
+    if (!get("SELECT id FROM employees WHERE id = ?", employeeId)) throw new HttpError(404, `Karyawan #${employeeId} tidak ditemukan.`, "not_found");
+    insert("rotation_assignments", {
+      employee_id: employeeId, rotation_id: Number(body.rotation_id),
+      start_date: body.start_date, end_date: body.end_date ?? null,
+    });
+  }
+  audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "rotation.assigned", objectType: "shift_rotation", objectId: Number(body.rotation_id), detail: { employees: ids, start_date: body.start_date, end_date: body.end_date ?? null }, ip: ctx.ip });
+  return ctx.json({ ok: true, count: ids.length }, 201);
+}, { auth: "user" });
+
+shiftRoutes.delete("/api/rotation-assignments/:id", async (ctx) => {
+  requireRole(ctx.user, ["hrd", "superadmin"]);
+  const id = Number(ctx.params.id);
+  run("DELETE FROM rotation_assignments WHERE id = ?", id);
+  audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "rotation.unassigned", objectType: "rotation_assignment", objectId: id, ip: ctx.ip });
+  return ctx.json({ ok: true });
+}, { auth: "user" });

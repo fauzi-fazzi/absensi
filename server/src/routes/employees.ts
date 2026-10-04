@@ -16,6 +16,13 @@ employeeRoutes.get("/api/departments", async (ctx) => {
   return ctx.json({ items: rows });
 }, { auth: "user" });
 
+/** Daftar jabatan unik untuk autocomplete (jabatan baru bisa diketik manual). */
+employeeRoutes.get("/api/positions", async (ctx) => {
+  const rows = all<{ position: string }>(
+    "SELECT DISTINCT position FROM employees WHERE position IS NOT NULL AND position != '' ORDER BY position");
+  return ctx.json({ items: rows.map((r) => r.position) });
+}, { auth: "user" });
+
 employeeRoutes.post("/api/departments", async (ctx) => {
   requireRole(ctx.user, ["hrd", "superadmin"]);
   const body = await ctx.body();
@@ -74,9 +81,12 @@ employeeRoutes.post("/api/employees", async (ctx) => {
   let account: any = null;
   if (body.create_account && body.email) {
     const tempPassword = body.password || `Fa-${randomBytes(4).toString("hex")}`;
+    const allowedRole = ctx.user!.role === "superadmin" && ["employee", "manager", "hrd", "superadmin"].includes(body.role)
+      ? body.role
+      : (body.role === "manager" ? "manager" : "employee");
     const userId = insert("users", {
       email: String(body.email).toLowerCase(), password_hash: await Bun.password.hash(tempPassword, { algorithm: "argon2id" }),
-      role: body.role === "manager" ? "manager" : "employee", employee_id: employeeId,
+      role: allowedRole, employee_id: employeeId,
     });
     account = { user_id: userId, email: body.email, temp_password: tempPassword };
   }

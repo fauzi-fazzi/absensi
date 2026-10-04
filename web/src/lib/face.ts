@@ -281,12 +281,18 @@ export function eyeAspectRatio(sample: FaceSample): number {
   return (ear(36, 37, 38, 39, 40, 41) + ear(42, 43, 44, 45, 46, 47)) / 2;
 }
 
+/**
+ * Rasio yaw relatif terhadap tampilan yang di-mirror (video CSS scaleX(-1)).
+ * Di frame mentah kamera, wajah yang menoleh ke kiri pengguna membuat hidung
+ * bergeser ke kanan gambar; karena tampilan di-mirror, nilainya dinegasi agar
+ * "tengok kiri" = negatif dan "tengok kanan" = positif sesuai yang dilihat pengguna.
+ */
 export function yawRatio(sample: FaceSample): number {
   const lm = sample.landmarkPositions;
   const eyeL = avgPoint(lm, 36, 41), eyeR = avgPoint(lm, 42, 47);
   const nose = lm[30];
   const inter = Math.max(1, Math.hypot(eyeR.x - eyeL.x, eyeR.y - eyeL.y));
-  return (nose.x - (eyeL.x + eyeR.x) / 2) / inter;
+  return -((nose.x - (eyeL.x + eyeR.x) / 2) / inter);
 }
 
 /* ------------------------------ Active liveness ---------------------------- */
