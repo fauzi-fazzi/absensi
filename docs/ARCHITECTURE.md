@@ -73,7 +73,7 @@ Runtime tunggal: server menyajikan API **dan** aset web hasil build (`web/dist`)
 | RBAC | `employeeScope()`: employee=self, manager=departemen, hrd/superadmin=all; route `roles` guard |
 | Audit | `audit_logs` append-only dengan trigger SQLite yang menolak UPDATE/DELETE; retensi ≥ 1 tahun |
 | Rate limit | In-memory sliding window per IP+route (login 10/menit, scan 120/menit) |
-| Data minimization | Hanya embedding + metadata; foto profil opsional dengan consent terpisah; bukti scan dihapus otomatis (default 60 hari) |
+| Data minimization | Hanya embedding + metadata; foto referensi enrollment kecil (untuk verifikasi HRD/review duplikat) & foto profil opsional dengan consent; bukti scan dihapus otomatis (default 60 hari) |
 | Retensi | Job per jam: bukti scan, template karyawan resign (default 30 hari), export lama (> 7 hari) |
 
 ## 4. Skema Data (ringkas)

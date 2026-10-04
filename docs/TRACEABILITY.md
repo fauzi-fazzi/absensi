@@ -11,7 +11,7 @@ Legenda: ✅ terimplementasi · ◐ sebagian (lihat catatan) · ⏳ belum (roadm
 | FR-ENR-02 | ✅ | 5 pose terpandu (frontal/kiri/kanan/atas/bawah), auto-capture saat pose+kualitas stabil 3 frame |
 | FR-ENR-03 | ✅ | Quality gate: ukuran, Laplacian sharpness, brightness, glare, yaw/pitch (`lib/face.ts assessQuality`); pesan instruksi spesifik; validasi ulang server (min 5 frame, skor ≥ 50) |
 | FR-ENR-04 | ✅ | Passive liveness multi-frame aktif selama pengambilan; frame di bawah ambang tidak terekam |
-| FR-ENR-05 | ✅ | Hanya embedding 128-d terenkripsi; foto profil opsional dengan checkbox consent terpisah |
+| FR-ENR-05 | ✅ | Hanya embedding 128-d terenkripsi; ditambah **foto referensi kecil** dari frame frontal (untuk verifikasi visual HRD & review duplikat, retensi terbatas); foto profil opsional dengan checkbox consent terpisah |
 | FR-ENR-06 | ✅ | Cosine vs seluruh template; ≥ 0.88 → template `is_active=0`, status `pending_review`, notifikasi HRD, UI `EnrollmentReview.tsx` |
 | FR-ENR-07 | ✅ | AES-256-GCM per-record (`lib/crypto.ts`), kunci master terpisah |
 | FR-ENR-08 | ✅ | Re-enroll (template lama dihapus permanen setelah baru aktif), nonaktifkan/hapus via API + audit |

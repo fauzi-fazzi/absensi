@@ -10,6 +10,14 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeou
 export function migrate() {
   const schema = readFileSync(join(import.meta.dir, "schema.sql"), "utf8");
   db.exec(schema);
+  // Migrasi ringan untuk database lama (ALTER diabaikan bila kolom sudah ada)
+  for (const stmt of [
+    "ALTER TABLE face_templates ADD COLUMN review_thumb_ref TEXT",
+    "ALTER TABLE face_templates ADD COLUMN dup_candidate_id INTEGER",
+    "ALTER TABLE face_templates ADD COLUMN dup_score REAL",
+  ]) {
+    try { db.exec(stmt); } catch { /* kolom sudah ada */ }
+  }
   const upsert = db.prepare("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)");
   const tx = db.transaction(() => {
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) upsert.run(k, v);

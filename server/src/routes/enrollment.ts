@@ -3,12 +3,19 @@ import { Router, HttpError, requireFields } from "../lib/http.ts";
 import { all, get, insert, run, settingNum, setting, tx, update } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { decryptEmbedding, encryptEmbedding, l2normalize } from "../lib/crypto.ts";
-import { employeeBrief, getEmployeeOr404, matchTemplates, parseEmbedding, saveProfilePhoto, notifyManagement } from "./helpers.ts";
+import { employeeBrief, getEmployeeOr404, matchTemplates, parseEmbedding, saveProfilePhoto, saveReviewThumb, notifyManagement } from "./helpers.ts";
 import { canViewEmployee, requireRole } from "../lib/rbac.ts";
-import { config } from "../config.ts";
+import { config, UPLOAD_DIR } from "../config.ts";
 import { publish } from "../lib/events.ts";
+import { unlinkSync } from "node:fs";
+import { join } from "node:path";
 
 export const enrollmentRoutes = new Router();
+
+function deleteUpload(ref: string | null | undefined) {
+  if (!ref) return;
+  try { unlinkSync(join(UPLOAD_DIR, ref)); } catch { /* file mungkin sudah hilang */ }
+}
 
 const CONSENT_DOCUMENT = {
   version: "v1.0-2026-10",
@@ -18,6 +25,7 @@ const CONSENT_DOCUMENT = {
     "Saya menyetujui pemrosesan data biometrik wajah saya (berupa template/embedding matematis, bukan foto) untuk keperluan absensi kehadiran.",
     "Saya memahami tujuan pemrosesan, dasar hukum, dan hak saya sebagai subjek data sesuai UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP).",
     "Saya memahami bahwa data wajah disimpan dalam bentuk template terenkripsi (AES-256), tidak dapat direkonstruksi kembali menjadi foto wajah, dan tidak dibagikan kepada pihak ketiga tanpa dasar hukum.",
+    "Satu foto referensi kecil dari frame pendaftaran dapat disimpan terbatas untuk verifikasi visual HRD dan penanganan indikasi duplikat, dengan masa retensi terbatas.",
     "Saya memahami bahwa saya dapat mengajukan akses, koreksi, pembaruan, atau penghapusan data wajah melalui HRD atau portal privasi, dan dapat mencabut persetujuan ini kapan saja.",
     "Karyawan yang menolak atau tidak dapat menggunakan pengenalan wajah berhak atas alternatif absensi yang dikontrol HRD sesuai kebijakan perusahaan.",
   ],
@@ -68,13 +76,19 @@ enrollmentRoutes.get("/api/enrollment/status/:employeeId", async (ctx) => {
   const employee = getEmployeeOr404(employeeId);
   const consent = activeConsent(employeeId);
   const templates = all<any>(
-    "SELECT id, model_version, quality_score, is_active, created_at, deactivated_at FROM face_templates WHERE employee_id = ? ORDER BY created_at DESC", employeeId,
+    "SELECT id, model_version, quality_score, is_active, created_at, deactivated_at, review_thumb_ref, dup_candidate_id, dup_score FROM face_templates WHERE employee_id = ? ORDER BY created_at DESC", employeeId,
   );
   const held = templates.filter((t) => !t.is_active);
+  const faceView = employee.photo_ref ? `/uploads/${employee.photo_ref}` : (templates.find((t) => t.is_active && t.review_thumb_ref)?.review_thumb_ref ? `/uploads/${templates.find((t) => t.is_active && t.review_thumb_ref)!.review_thumb_ref}` : null);
   return ctx.json({
     employee: employeeBrief(employee),
     consent: consent ? { id: consent.id, version: consent.document_version, approved_at: consent.approved_at } : null,
-    templates: templates.map((t) => ({ ...t, embedding_available: false })),
+    templates: templates.map((t) => ({
+      ...t,
+      embedding_available: false,
+      review_thumb_url: t.review_thumb_ref ? `/uploads/${t.review_thumb_ref}` : null,
+    })),
+    face_view_url: faceView,
     held_for_review: held.length,
     can_enroll: !!consent && employee.status === "active",
   });
@@ -111,22 +125,32 @@ enrollmentRoutes.post("/api/enrollment/templates", async (ctx) => {
   }
 
   // Deteksi duplikasi terhadap seluruh database (FR-ENR-06)
+  const reviewThumbRef = saveReviewThumb(employeeId, body.review_thumb);
   const dupThreshold = settingNum("duplicate_threshold_cosine");
   for (const f of frames) {
     const matches = matchTemplates(f.embedding, { onlyEnrolled: false });
     const top = matches.find((m) => m.employee_id !== employeeId);
     if (top && top.score >= dupThreshold) {
       const masked = `${top.name.slice(0, 2)}***`;
-      const templateId = insert("face_templates", {
-        employee_id: employeeId,
-        embedding_encrypted: encryptEmbedding(l2normalize(f.embedding)),
-        model_version: String(body.model_version ?? config.modelVersion),
-        quality_score: f.quality,
-        consent_id: consent.id,
-        is_active: 0,
+      const heldIds = tx(() => {
+        const out: number[] = [];
+        for (const fr of frames) {
+          out.push(insert("face_templates", {
+            employee_id: employeeId,
+            embedding_encrypted: encryptEmbedding(l2normalize(fr.embedding)),
+            model_version: String(body.model_version ?? config.modelVersion),
+            quality_score: fr.quality,
+            consent_id: consent.id,
+            is_active: 0,
+            review_thumb_ref: reviewThumbRef,
+            dup_candidate_id: top.employee_id,
+            dup_score: Number(top.score.toFixed(4)),
+          }));
+        }
+        update("employees", employeeId, { enrollment_status: "pending_review", updated_at: new Date().toISOString() });
+        return out;
       });
-      update("employees", employeeId, { enrollment_status: "pending_review", updated_at: new Date().toISOString() });
-      audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.duplicate_held", objectType: "employee", objectId: employeeId, detail: { template_id: templateId, candidate: top.employee_id, score: Number(top.score.toFixed(4)) }, ip: ctx.ip });
+      audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.duplicate_held", objectType: "employee", objectId: employeeId, detail: { templates: heldIds.length, candidate: top.employee_id, score: Number(top.score.toFixed(4)) }, ip: ctx.ip });
       notifyManagement(employeeId, "Enrollment ditahan: kemungkinan duplikat", `Template wajah baru mirip dengan karyawan lain (${masked}, skor ${(top.score * 100).toFixed(1)}%). Perlu review HRD.`, "warning", "#/enrollment-review");
       return ctx.json({
         status: "held",
@@ -151,6 +175,7 @@ enrollmentRoutes.post("/api/enrollment/templates", async (ctx) => {
         quality_score: f.quality,
         consent_id: consent.id,
         is_active: 1,
+        review_thumb_ref: reviewThumbRef,
       }));
     }
     for (const o of old) run("DELETE FROM face_templates WHERE id = ?", o.id);
@@ -179,13 +204,15 @@ enrollmentRoutes.post("/api/enrollment/review/:employeeId", async (ctx) => {
   const employeeId = Number(ctx.params.employeeId);
   const body = await ctx.body();
   requireFields(body, ["decision"]);
-  const held = all<any>("SELECT id FROM face_templates WHERE employee_id = ? AND is_active = 0 AND deactivated_at IS NULL", employeeId);
+  const held = all<any>("SELECT id, review_thumb_ref FROM face_templates WHERE employee_id = ? AND is_active = 0 AND deactivated_at IS NULL", employeeId);
   if (!held.length) throw new HttpError(404, "Tidak ada template tertahan untuk karyawan ini.", "not_found");
   if (body.decision === "approve") {
     tx(() => {
-      run("UPDATE face_templates SET is_active = 0, deactivated_at = ? WHERE employee_id = ? AND is_active = 1", new Date().toISOString(), employeeId);
-      run("DELETE FROM face_templates WHERE employee_id = ? AND is_active = 0 AND deactivated_at IS NULL", employeeId);
+      const now = new Date().toISOString();
+      // Nonaktifkan template lama yang aktif, aktifkan template tertahan, lalu hapus permanen template lama
+      run("UPDATE face_templates SET is_active = 0, deactivated_at = ? WHERE employee_id = ? AND is_active = 1", now, employeeId);
       for (const h of held) run("UPDATE face_templates SET is_active = 1, deactivated_at = NULL WHERE id = ?", h.id);
+      run("DELETE FROM face_templates WHERE employee_id = ? AND is_active = 0 AND deactivated_at IS NOT NULL", employeeId);
       update("employees", employeeId, { enrollment_status: "enrolled", updated_at: new Date().toISOString() });
     });
     audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.review_approved", objectType: "employee", objectId: employeeId, detail: { templates: held.length, comment: body.comment ?? null }, ip: ctx.ip });
@@ -193,7 +220,7 @@ enrollmentRoutes.post("/api/enrollment/review/:employeeId", async (ctx) => {
   }
   // reject
   tx(() => {
-    for (const h of held) run("DELETE FROM face_templates WHERE id = ?", h.id);
+    for (const h of held) { run("DELETE FROM face_templates WHERE id = ?", h.id); deleteUpload(h.review_thumb_ref); }
     const activeCount = get<{ n: number }>("SELECT COUNT(*) n FROM face_templates WHERE employee_id = ? AND is_active = 1", employeeId)?.n ?? 0;
     update("employees", employeeId, { enrollment_status: activeCount ? "enrolled" : "not_enrolled", updated_at: new Date().toISOString() });
   });
@@ -201,16 +228,42 @@ enrollmentRoutes.post("/api/enrollment/review/:employeeId", async (ctx) => {
   return ctx.json({ ok: true, status: "rejected" });
 }, { auth: "user" });
 
-/** Daftar template tertahan untuk review (FR-ENR-06). */
+/** Daftar template tertahan untuk review, lengkap dengan perbandingan visual kandidat (FR-ENR-06). */
 enrollmentRoutes.get("/api/enrollment/review", async (ctx) => {
   requireRole(ctx.user, ["hrd", "superadmin"]);
   const rows = all<any>(
-    `SELECT e.id employee_id, e.nip, e.name, e.photo_ref, COUNT(ft.id) held_count, MAX(ft.created_at) last_at
+    `SELECT e.id employee_id, e.nip, e.name, e.photo_ref, COUNT(ft.id) held_count, MAX(ft.created_at) last_at,
+            MAX(ft.review_thumb_ref) thumb_ref, MAX(ft.dup_candidate_id) candidate_id, MAX(ft.dup_score) dup_score
      FROM face_templates ft JOIN employees e ON e.id = ft.employee_id
      WHERE ft.is_active = 0 AND ft.deactivated_at IS NULL
      GROUP BY e.id ORDER BY last_at DESC`,
   );
-  return ctx.json({ items: rows.map((r) => ({ ...r, photo_url: r.photo_ref ? `/uploads/${r.photo_ref}` : null })) });
+  const items = rows.map((r) => {
+    let candidate: any = null;
+    if (r.candidate_id) {
+      const c = get<any>("SELECT id, nip, name, photo_ref, department_id FROM employees WHERE id = ?", r.candidate_id);
+      if (c) {
+        const cThumb = get<any>(
+          "SELECT review_thumb_ref FROM face_templates WHERE employee_id = ? AND is_active = 1 AND review_thumb_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+          r.candidate_id,
+        );
+        candidate = {
+          id: c.id,
+          nip: c.nip,
+          name: c.name,
+          score: r.dup_score ?? null,
+          face_url: c.photo_ref ? `/uploads/${c.photo_ref}` : (cThumb?.review_thumb_ref ? `/uploads/${cThumb.review_thumb_ref}` : null),
+        };
+      }
+    }
+    return {
+      ...r,
+      photo_url: r.photo_ref ? `/uploads/${r.photo_ref}` : null,
+      thumb_url: r.thumb_ref ? `/uploads/${r.thumb_ref}` : (r.photo_ref ? `/uploads/${r.photo_ref}` : null),
+      candidate,
+    };
+  });
+  return ctx.json({ items });
 }, { auth: "user" });
 
 /** Nonaktifkan / hapus template (FR-ENR-08). */
@@ -218,6 +271,7 @@ enrollmentRoutes.delete("/api/enrollment/templates/:employeeId", async (ctx) => 
   requireRole(ctx.user, ["hrd", "superadmin"]);
   const employeeId = Number(ctx.params.employeeId);
   const mode = ctx.query.get("mode") === "deactivate" ? "deactivate" : "delete";
+  const thumbs = all<any>("SELECT DISTINCT review_thumb_ref FROM face_templates WHERE employee_id = ? AND review_thumb_ref IS NOT NULL", employeeId).map((r) => r.review_thumb_ref);
   const count = get<{ n: number }>("SELECT COUNT(*) n FROM face_templates WHERE employee_id = ?", employeeId)?.n ?? 0;
   if (!count) throw new HttpError(404, "Tidak ada template untuk karyawan ini.", "not_found");
   if (mode === "delete") {
@@ -225,6 +279,7 @@ enrollmentRoutes.delete("/api/enrollment/templates/:employeeId", async (ctx) => 
       run("DELETE FROM face_templates WHERE employee_id = ?", employeeId);
       update("employees", employeeId, { enrollment_status: "not_enrolled", updated_at: new Date().toISOString() });
     });
+    for (const t of thumbs) deleteUpload(t);
   } else {
     run("UPDATE face_templates SET is_active = 0, deactivated_at = ? WHERE employee_id = ?", new Date().toISOString(), employeeId);
     update("employees", employeeId, { enrollment_status: "not_enrolled", updated_at: new Date().toISOString() });
@@ -238,13 +293,13 @@ enrollmentRoutes.delete("/api/enrollment/templates/:employeeId", async (ctx) => 
 enrollmentRoutes.get("/api/enrollment/templates/:employeeId", async (ctx) => {
   if (!canViewEmployee(ctx.user!, Number(ctx.params.employeeId))) throw new HttpError(403, "Akses ditolak", "forbidden");
   const rows = all<any>(
-    `SELECT ft.id, ft.model_version, ft.quality_score, ft.is_active, ft.created_at, ft.deactivated_at,
+    `SELECT ft.id, ft.model_version, ft.quality_score, ft.is_active, ft.created_at, ft.deactivated_at, ft.review_thumb_ref,
             c.document_version, c.approved_at
      FROM face_templates ft LEFT JOIN consents c ON c.id = ft.consent_id
      WHERE ft.employee_id = ? ORDER BY ft.created_at DESC`,
     Number(ctx.params.employeeId),
   );
-  return ctx.json({ items: rows });
+  return ctx.json({ items: rows.map((r) => ({ ...r, review_thumb_url: r.review_thumb_ref ? `/uploads/${r.review_thumb_ref}` : null })) });
 }, { auth: "user" });
 
 /** Cabut consent (hak subjek data - US-E06/E09). */

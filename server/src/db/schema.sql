@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS face_templates (
   quality_score REAL,
   consent_id INTEGER REFERENCES consents(id),
   is_active INTEGER NOT NULL DEFAULT 1,
+  review_thumb_ref TEXT,
+  dup_candidate_id INTEGER,
+  dup_score REAL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   deactivated_at TEXT
 );

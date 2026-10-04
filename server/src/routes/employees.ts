@@ -98,9 +98,14 @@ employeeRoutes.get("/api/employees/:id", async (ctx) => {
      JOIN shifts s ON s.id = sa.shift_id WHERE sa.employee_id = ? AND sa.effective_from <= date('now')
      AND (sa.effective_to IS NULL OR sa.effective_to >= date('now')) ORDER BY sa.effective_from DESC LIMIT 1`, id);
   const templates = all<any>(
-    `SELECT ft.id, ft.model_version, ft.quality_score, ft.is_active, ft.created_at, c.document_version, c.approved_at
+    `SELECT ft.id, ft.model_version, ft.quality_score, ft.is_active, ft.created_at, ft.review_thumb_ref, c.document_version, c.approved_at
      FROM face_templates ft LEFT JOIN consents c ON c.id = ft.consent_id WHERE ft.employee_id = ? ORDER BY ft.created_at DESC`, id);
   const consent = get<any>("SELECT * FROM consents WHERE employee_id = ? AND revoked_at IS NULL ORDER BY approved_at DESC LIMIT 1", id);
+  const faceView = row.photo_ref
+    ? `/uploads/${row.photo_ref}`
+    : (templates.find((t) => t.is_active && t.review_thumb_ref)?.review_thumb_ref
+      ? `/uploads/${templates.find((t) => t.is_active && t.review_thumb_ref)!.review_thumb_ref}`
+      : null);
   const stats = {
     leave: leaveBalance(id),
     attendance_30d: get<any>(
@@ -112,8 +117,9 @@ employeeRoutes.get("/api/employees/:id", async (ctx) => {
     employee: { ...employeeBrief(row), phone: row.phone, join_date: row.join_date, resign_date: row.resign_date, manager_name: row.manager_name, manager_id: row.manager_id },
     locations,
     shift: shift ?? null,
-    templates: templates.map((t) => ({ ...t, is_active: !!t.is_active })),
+    templates: templates.map((t) => ({ ...t, is_active: !!t.is_active, review_thumb_url: t.review_thumb_ref ? `/uploads/${t.review_thumb_ref}` : null })),
     consent: consent ? { id: consent.id, version: consent.document_version, approved_at: consent.approved_at } : null,
+    face_view_url: faceView,
     stats,
   });
 }, { auth: "user" });

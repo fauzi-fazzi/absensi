@@ -12,6 +12,7 @@ import { fmtDate, fmtDateTime, fmtDuration, fmtTime, todayLocal } from "../lib/f
 type FaceTemplate = {
   id: number; model_version: string; quality_score: number; is_active: boolean; created_at: string;
   deactivated_at?: string | null; document_version?: string | null; approved_at?: string | null;
+  review_thumb_url?: string | null;
 };
 type DetailResponse = {
   employee: Employee & { manager_id?: number | null };
@@ -19,6 +20,7 @@ type DetailResponse = {
   shift: any | null;
   templates: FaceTemplate[];
   consent: { id: number; version: string; approved_at: string } | null;
+  face_view_url?: string | null;
   stats: { leave?: any; attendance_30d?: any } | null;
 };
 type Department = { id: number; name: string };
@@ -386,6 +388,7 @@ function FaceTab({ id, detail, isHrd, onChanged }: { id: number; detail: DetailR
   const { toast } = useToast();
   const [templates, setTemplates] = useState<FaceTemplate[]>(detail.templates);
   const [loading, setLoading] = useState(false);
+  const faceUrl = templates.find((t) => t.is_active && t.review_thumb_url)?.review_thumb_url ?? detail.face_view_url ?? null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -414,6 +417,26 @@ function FaceTab({ id, detail, isHrd, onChanged }: { id: number; detail: DetailR
 
   return (
     <div className="space-y-4">
+      <Card className="card-pad">
+        <h3 className="mb-3 font-semibold text-slate-800">Tampilan Wajah</h3>
+        <div className="flex flex-wrap items-center gap-4">
+          {faceUrl ? (
+            <img src={faceUrl} alt={`Wajah ${detail.employee.name}`} className="h-32 w-32 rounded-xl object-cover ring-2 ring-slate-200" />
+          ) : (
+            <div className="flex h-32 w-32 flex-col items-center justify-center rounded-xl bg-slate-100 text-center text-[11px] text-slate-400">
+              Belum ada foto referensi
+            </div>
+          )}
+          <div className="max-w-md text-xs text-slate-500">
+            <p>
+              Foto referensi diambil otomatis dari frame frontal saat enrollment (retensi terbatas) atau foto profil yang disetujui.
+              Template biometrik tetap tersimpan terenkripsi dan tidak dapat direkonstruksi menjadi foto.
+            </p>
+            {!faceUrl && <p className="mt-1">Lakukan enrollment untuk menghasilkan foto referensi wajah.</p>}
+          </div>
+        </div>
+      </Card>
+
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="card-pad">
           <h3 className="mb-3 font-semibold text-slate-800">Status Consent</h3>
@@ -467,6 +490,7 @@ function FaceTab({ id, detail, isHrd, onChanged }: { id: number; detail: DetailR
             <table className="w-full min-w-[640px]">
               <thead className="border-b border-slate-100 bg-slate-50/60">
                 <tr>
+                  <th className="th">Foto</th>
                   <th className="th">ID</th>
                   <th className="th">Model</th>
                   <th className="th">Kualitas</th>
@@ -478,6 +502,11 @@ function FaceTab({ id, detail, isHrd, onChanged }: { id: number; detail: DetailR
               <tbody className="divide-y divide-slate-100">
                 {templates.map((t) => (
                   <tr key={t.id}>
+                    <td className="td">
+                      {t.review_thumb_url
+                        ? <img src={t.review_thumb_url} alt="Foto referensi" className="h-10 w-10 rounded-lg object-cover ring-1 ring-slate-200" />
+                        : <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-[9px] text-slate-400">-</div>}
+                    </td>
                     <td className="td font-mono text-xs">#{t.id}</td>
                     <td className="td text-xs">{t.model_version}</td>
                     <td className="td">{Math.round(t.quality_score ?? 0)}/100</td>

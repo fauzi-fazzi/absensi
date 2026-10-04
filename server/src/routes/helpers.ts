@@ -149,6 +149,18 @@ export function saveEvidence(base64: string | undefined, prefix: string): string
   return name;
 }
 
+/** Simpan foto referensi enrollment (kecil, untuk verifikasi visual HRD & review duplikat). */
+export function saveReviewThumb(employeeId: number, base64: string | undefined): string | null {
+  if (!base64 || typeof base64 !== "string") return null;
+  const m = base64.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/);
+  if (!m) return null;
+  const buf = Buffer.from(m[2], "base64");
+  if (buf.length > 300 * 1024) return null;
+  const name = `enrollment/${employeeId}-${Date.now()}.jpg`;
+  writeFileSync(join(UPLOAD_DIR, name), buf);
+  return name;
+}
+
 /** Simpan foto profil (FR-ENR-05, opsional dengan consent). */
 export function saveProfilePhoto(employeeId: number, base64: string | undefined): string | null {
   if (!base64 || typeof base64 !== "string") return null;

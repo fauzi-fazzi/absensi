@@ -14,7 +14,7 @@ export const UPLOAD_DIR = join(DATA_DIR, "uploads");
 export const WEB_DIST = join(PROJECT_ROOT, "web", "dist");
 export const SECRET_FILE = join(DATA_DIR, ".secrets.json");
 
-for (const d of [DATA_DIR, UPLOAD_DIR, join(UPLOAD_DIR, "profiles"), join(UPLOAD_DIR, "evidence"), join(UPLOAD_DIR, "leave"), join(UPLOAD_DIR, "exports")]) {
+for (const d of [DATA_DIR, UPLOAD_DIR, join(UPLOAD_DIR, "profiles"), join(UPLOAD_DIR, "evidence"), join(UPLOAD_DIR, "enrollment"), join(UPLOAD_DIR, "leave"), join(UPLOAD_DIR, "exports")]) {
   if (!existsSync(d)) mkdirSync(d, { recursive: true });
 }
 

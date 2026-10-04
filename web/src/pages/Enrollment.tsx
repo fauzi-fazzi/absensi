@@ -50,12 +50,14 @@ export function EnrollmentPage() {
   const [tone, setTone] = useState<"neutral" | "ok" | "fail" | "warn">("neutral");
   const [profilePhoto, setProfilePhoto] = useState<string | null>(null);
   const [photoConsent, setPhotoConsent] = useState(false);
+  const [reviewThumb, setReviewThumb] = useState<string | null>(null);
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const bufferRef = useRef<{ sample: FaceSample; time: number }[]>([]);
   const stableRef = useRef(0);
+  const thumbRef = useRef<string | null>(null);
   const framesRef = useRef(frames);
   framesRef.current = frames;
   const poseRef = useRef(activePose);
@@ -126,6 +128,22 @@ export function EnrollmentPage() {
     // Ambil frame
     stableRef.current = 0;
     bufferRef.current = [];
+    // Simpan foto referensi kecil dari frame frontal (untuk verifikasi HRD & review duplikat)
+    if (pose.key === "frontal" && !thumbRef.current) {
+      const video = videoRef.current;
+      if (video?.videoWidth) {
+        const c = document.createElement("canvas");
+        c.width = 240; c.height = 240;
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          const s = Math.min(video.videoWidth, video.videoHeight);
+          ctx.drawImage(video, (video.videoWidth - s) / 2, (video.videoHeight - s) / 2, s, s, 0, 0, 240, 240);
+          const url = c.toDataURL("image/jpeg", 0.72);
+          thumbRef.current = url;
+          setReviewThumb(url);
+        }
+      }
+    }
     const newFrames = [...framesRef.current, { pose: pose.key, label: pose.label, embedding: sample.descriptor, quality: q.score }];
     setFrames(newFrames);
     if (newFrames.length >= POSES.length) {
@@ -184,6 +202,7 @@ export function EnrollmentPage() {
           quality_score: avg,
           profile_photo: profilePhoto,
           photo_consent: profilePhoto ? photoConsent : false,
+          review_thumb: reviewThumb,
         },
       });
       setResult(res);
@@ -301,6 +320,15 @@ export function EnrollmentPage() {
                   <Badge className={f.quality >= 70 ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}>Skor {Math.round(f.quality)}</Badge>
                 </div>
               ))}
+            </div>
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <h4 className="text-sm font-semibold text-slate-800">Foto referensi enrollment</h4>
+              <p className="mt-0.5 text-xs text-slate-500">Diambil otomatis dari frame frontal untuk verifikasi visual HRD dan penanganan indikasi duplikat (retensi terbatas).</p>
+              <div className="mt-3">
+                {reviewThumb
+                  ? <img src={reviewThumb} className="h-24 w-24 rounded-lg object-cover ring-2 ring-emerald-200" alt="Foto referensi enrollment" />
+                  : <div className="flex h-24 w-24 items-center justify-center rounded-lg bg-slate-100 text-center text-[11px] text-slate-400">Belum ada</div>}
+              </div>
             </div>
             <div className="mt-5 border-t border-slate-100 pt-4">
               <h4 className="text-sm font-semibold text-slate-800">Foto profil (opsional)</h4>

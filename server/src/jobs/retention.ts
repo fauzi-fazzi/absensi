@@ -35,6 +35,19 @@ export function runRetentionOnce() {
     audit({ actorType: "system", actorName: "retention-job", action: "enrollment.template_deleted_retention", objectType: "employee", objectId: emp.id, detail: { reason: `resign > ${templateDays} hari` } });
   }
 
+  // 2b) Foto referensi enrollment (verifikasi HRD & review duplikat) melewati retensi
+  const enrollThumbs = all<{ id: number; review_thumb_ref: string }>(
+    `SELECT ft.id, ft.review_thumb_ref FROM face_templates ft
+     LEFT JOIN employees e ON e.id = ft.employee_id
+     WHERE ft.review_thumb_ref IS NOT NULL
+       AND ft.created_at < ? AND (ft.is_active = 0 OR e.status != 'active')`, cutoff,
+  );
+  for (const row of enrollThumbs) {
+    const path = join(UPLOAD_DIR, row.review_thumb_ref);
+    try { if (existsSync(path)) unlinkSync(path); } catch { /* abaikan */ }
+    run("UPDATE face_templates SET review_thumb_ref = NULL WHERE id = ?", row.id);
+  }
+
   // 3) Bersihkan file export lama (> 7 hari)
   const exportDir = join(UPLOAD_DIR, "exports");
   if (existsSync(exportDir)) {
