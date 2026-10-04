@@ -26,12 +26,25 @@ export async function loadFaceEngine(onProgress?: (msg: string) => void): Promis
   }
   const f = window.faceapi;
   if (!f.__faceLoaded) {
-    onProgress?.("Memuat model deteksi wajah...");
-    await f.loadTinyFaceDetectorModel(MODEL_URL);
-    onProgress?.("Memuat model landmark...");
-    await f.loadFaceLandmark68Net(MODEL_URL);
-    onProgress?.("Memuat model pengenalan wajah...");
-    await f.loadFaceRecognitionNet(MODEL_URL);
+    // @vladmandic/face-api memakai API `nets.*.loadFromUri()`.
+    // Fallback ke fungsi lama face-api.js bila tersedia.
+    if (f.nets?.tinyFaceDetector?.loadFromUri) {
+      onProgress?.("Memuat model deteksi wajah...");
+      await f.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+      onProgress?.("Memuat model landmark...");
+      await f.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+      onProgress?.("Memuat model pengenalan wajah...");
+      await f.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+    } else if (typeof f.loadTinyFaceDetectorModel === "function" && typeof f.loadFaceLandmark68Net === "function") {
+      onProgress?.("Memuat model deteksi wajah...");
+      await f.loadTinyFaceDetectorModel(MODEL_URL);
+      onProgress?.("Memuat model landmark...");
+      await f.loadFaceLandmark68Net(MODEL_URL);
+      onProgress?.("Memuat model pengenalan wajah...");
+      await f.loadFaceRecognitionNet(MODEL_URL);
+    } else {
+      throw new Error("Versi face-api.js tidak dikenali: API pemuatan model tidak ditemukan. Muat ulang halaman; bila tetap gagal, bersihkan cache.");
+    }
     f.__faceLoaded = true;
     onProgress?.("Mesin siap");
   }
