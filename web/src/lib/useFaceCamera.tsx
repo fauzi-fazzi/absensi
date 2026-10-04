@@ -27,6 +27,7 @@ export function useFaceCamera(options: {
     let consecutiveErrors = 0;
     let backendFallbackTried = false;
     let loggedFirst = false;
+    let firstFullDetection = false;
 
     const withTimeout = <T,>(p: Promise<T>, ms: number) =>
       Promise.race([
@@ -45,10 +46,17 @@ export function useFaceCamera(options: {
       }
       if (ready && video && video.srcObject && !busy && !pausedRef.current) {
         busy = true;
+        // Inferensi pertama mengompilasi shader (bisa 10-30 detik di perangkat lambat).
+        // Beri waktu panjang sampai deteksi penuh pertama berhasil, lalu 8 detik.
+        const timeoutMs = firstFullDetection ? 8000 : 90_000;
+        const slowHint = setTimeout(() => {
+          if (!firstFullDetection) setMessage("Menyiapkan mesin pengenalan wajah (sekali saja, mohon tunggu)...");
+        }, 3500);
         try {
-          const sample = await withTimeout(detectFace(video), 8000);
+          const sample = await withTimeout(detectFace(video), timeoutMs);
           consecutiveErrors = 0;
           if (sample) {
+            firstFullDetection = true;
             if (!loggedFirst) {
               loggedFirst = true;
               const backend = (window as any).faceapi?.tf?.getBackend?.();
@@ -77,6 +85,8 @@ export function useFaceCamera(options: {
             setError(`Deteksi wajah gagal: ${msg}. Muat ulang halaman (Ctrl+Shift+R); bila berlanjut, coba browser Chromium terbaru.`);
             setMessage(`Deteksi wajah gagal: ${msg}`);
           }
+        } finally {
+          clearTimeout(slowHint);
         }
         busy = false;
       }

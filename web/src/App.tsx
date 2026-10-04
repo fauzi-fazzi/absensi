@@ -38,6 +38,11 @@ export function App() {
   const { user, loading } = useAuth();
   const { path } = useRoute();
 
+  // Karyawan diarahkan ke halaman absen sebagai beranda
+  React.useEffect(() => {
+    if (user?.role === "employee" && path === "/") navigate("/attend", true);
+  }, [user, path]);
+
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center">
@@ -60,10 +65,7 @@ export function App() {
   }
 
   // Karyawan diarahkan ke halaman absen sebagai beranda
-  if (path === "/" && user.role === "employee") {
-    navigate("/attend", true);
-    return null;
-  }
+  if (user?.role === "employee" && path === "/") return null;
 
   const page = (() => {
     if (path === "/" || path === "/login") return <DashboardPage />;

@@ -57,22 +57,22 @@ dashboardRoutes.get("/api/dashboard/summary", async (ctx) => {
      FROM employees WHERE status='active'`) ?? { total: 0, enrolled: 0, pending: 0 };
   const pendingApprovals = get<{ n: number }>(
     `SELECT COUNT(*) n FROM leave_requests lr JOIN employees e ON e.id=lr.employee_id
-     WHERE lr.status IN ('pending_l1','pending_hrd') AND ${employeeScope(ctx.user!, "e").sql}`,
-    ...employeeScope(ctx.user!, "e").params)?.n ?? 0;
+     WHERE lr.status IN ('pending_l1','pending_hrd') AND ${scope.sql}`,
+    ...scope.params)?.n ?? 0;
   const devices = get<any>(
     `SELECT COUNT(*) total, SUM(CASE WHEN last_seen_at >= ? THEN 1 ELSE 0 END) online,
             SUM(pending_queue) pending_queue FROM devices WHERE status='active'`,
     new Date(Date.now() - 90_000).toISOString()) ?? { total: 0, online: 0, pending_queue: 0 };
   const anomalies = get<any>(
     `SELECT
-       (SELECT COUNT(*) FROM attendance_logs al JOIN employees e ON e.id=al.employee_id WHERE al.status='pending_review' AND al.work_date=? AND ${employeeScope(ctx.user!, "e").sql}) pending_review,
+       (SELECT COUNT(*) FROM attendance_logs al JOIN employees e ON e.id=al.employee_id WHERE al.status='pending_review' AND al.work_date=? AND ${scope.sql}) pending_review,
        (SELECT COUNT(*) FROM scan_attempts sa WHERE sa.result='rejected' AND sa.event_time >= ?) rejected_scans,
-       (SELECT COUNT(*) FROM attendance_logs al JOIN employees e ON e.id=al.employee_id WHERE al.source='override' AND al.work_date=? AND ${employeeScope(ctx.user!, "e").sql}) overrides`,
-    date, new Date(date + "T00:00:00").toISOString(), date, ...employeeScope(ctx.user!, "e").params) ?? {};
+       (SELECT COUNT(*) FROM attendance_logs al JOIN employees e ON e.id=al.employee_id WHERE al.source='override' AND al.work_date=? AND ${scope.sql}) overrides`,
+    date, new Date(date + "T00:00:00").toISOString(), date, ...scope.params, ...scope.params) ?? {};
   const recent = all<any>(
     `SELECT al.id, al.type, al.status, al.source, al.event_time, e.name AS employee_name, e.photo_ref
      FROM attendance_logs al JOIN employees e ON e.id=al.employee_id
-     WHERE ${employeeScope(ctx.user!, "e").sql} ORDER BY al.event_time DESC LIMIT 10`, ...employeeScope(ctx.user!, "e").params);
+     WHERE ${scope.sql} ORDER BY al.event_time DESC LIMIT 10`, ...scope.params);
 
   return ctx.json({
     date,
