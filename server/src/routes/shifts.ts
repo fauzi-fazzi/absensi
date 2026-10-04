@@ -73,8 +73,11 @@ shiftRoutes.get("/api/shift-assignments", async (ctx) => {
 shiftRoutes.post("/api/shift-assignments", async (ctx) => {
   requireRole(ctx.user, ["hrd", "superadmin"]);
   const body = await ctx.body();
-  requireFields(body, ["employee_id", "shift_id", "effective_from"]);
-  const employeeIds = Array.isArray(body.employee_ids) && body.employee_ids.length ? body.employee_ids.map(Number) : [Number(body.employee_id)];
+  requireFields(body, ["shift_id", "effective_from"]);
+  const employeeIds: number[] = Array.isArray(body.employee_ids) && body.employee_ids.length
+    ? body.employee_ids.map(Number)
+    : (body.employee_id ? [Number(body.employee_id)] : []);
+  if (!employeeIds.length) throw new HttpError(422, "Pilih minimal satu karyawan.", "validation_error");
   for (const employeeId of employeeIds) {
     get("SELECT id FROM employees WHERE id = ?", employeeId) || (() => { throw new HttpError(404, `Karyawan #${employeeId} tidak ditemukan`, "not_found"); })();
     if (body.effective_to) {

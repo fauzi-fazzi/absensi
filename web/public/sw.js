@@ -1,5 +1,5 @@
 /** Service worker kiosk: cache app shell, model AI, dan vendor agar tetap berfungsi offline (FR-OFF-02). */
-const VERSION = "faceattend-v1";
+const VERSION = "faceattend-v2";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -49,7 +49,11 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const network = fetch(event.request).then((res) => {
-        if (res.ok) caches.open(VERSION).then((cache) => cache.put(event.request, res.clone()));
+        if (res.ok) {
+          // Clone harus dibuat sinkron sebelum body dipakai halaman
+          const copy = res.clone();
+          caches.open(VERSION).then((cache) => cache.put(event.request, copy));
+        }
         return res;
       }).catch(() => cached);
       return cached || network;

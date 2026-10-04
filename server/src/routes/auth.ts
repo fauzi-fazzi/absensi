@@ -84,7 +84,7 @@ authRoutes.post("/api/auth/logout", async (ctx) => {
   }
   if (ctx.user) audit({ actorUserId: ctx.user.id, actorName: ctx.user.name, action: "auth.logout", ip: ctx.ip });
   return ctx.json({ ok: true });
-}, { auth: "user" });
+}, { auth: "none" });
 
 authRoutes.get("/api/auth/me", async (ctx) => {
   const u = get<any>(
