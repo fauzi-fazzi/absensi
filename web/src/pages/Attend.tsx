@@ -28,6 +28,8 @@ export function AttendPage() {
   const [result, setResult] = useState<any>(null);
   const [geoError, setGeoError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [livenessMode, setLivenessMode] = useState<string>("passive");
+  const [livenessThreshold, setLivenessThreshold] = useState(0.5);
 
   const bufferRef = useRef<{ sample: FaceSample; time: number }[]>([]);
   const livenessRef = useRef<LivenessSession | null>(null);
@@ -43,6 +45,8 @@ export function AttendPage() {
         api<{ items: any[] }>("/api/locations"),
       ]);
       setProfile(p); setLastStatus(ls); setLocations(locs.items);
+      setLivenessMode(ls.liveness?.mode ?? "passive");
+      setLivenessThreshold(Number(ls.liveness?.threshold ?? 0.5));
       if (p.employee?.enrollment_status !== "enrolled") { setPhase("prepare"); return; }
       setPhase("locating");
       locate();
@@ -93,28 +97,32 @@ export function AttendPage() {
 
     if (buffer.length < 6) { setTone("neutral"); setStatusMsg("Tahan posisi..."); return; }
 
-    // Active liveness wajib untuk mobile (FR-LIV-02)
-    if (!livenessRef.current) {
-      livenessRef.current = new LivenessSession(2);
-      setTone("neutral");
-      setStatusMsg(`Verifikasi: ${livenessRef.current.current?.label}`);
-      setChallengeHint(livenessRef.current.current?.label ?? "");
-    }
-    const session = livenessRef.current;
-    const update = session.update(sample);
-    if (!session.done) {
-      setTone("neutral");
-      setStatusMsg(update.hint || `Verifikasi: ${session.current?.label ?? ""}`);
-      setChallengeHint(update.hint);
-      return;
-    }
-
-    if (passive.score < 0.45) {
+    // Liveness pasif wajib lolos (anti foto/layar dasar)
+    if (passive.score < Math.max(0.4, livenessThreshold - 0.1)) {
       setTone("fail");
       setStatusMsg("Verifikasi keaslian gagal. Pastikan wajah asli dan pencahayaan cukup.");
       bufferRef.current = [];
       livenessRef.current = null;
       return;
+    }
+
+    // Tantangan aktif acak hanya pada mode ketat (liveness_mode = passive+active).
+    // Default "passive": absensi lebih cepat tanpa kedip/tengok (dapat diubah Super Admin).
+    if (livenessMode === "passive+active") {
+      if (!livenessRef.current) {
+        livenessRef.current = new LivenessSession(2);
+        setTone("neutral");
+        setStatusMsg(`Verifikasi: ${livenessRef.current.current?.label}`);
+        setChallengeHint(livenessRef.current.current?.label ?? "");
+      }
+      const session = livenessRef.current;
+      const update = session.update(sample);
+      if (!session.done) {
+        setTone("neutral");
+        setStatusMsg(update.hint || `Verifikasi: ${session.current?.label ?? ""}`);
+        setChallengeHint(update.hint);
+        return;
+      }
     }
 
     capturedRef.current = true;
@@ -131,7 +139,7 @@ export function AttendPage() {
       embedding: Array.from(sample.descriptor),
       match_score: null,
       liveness_score: Number(livenessScore.toFixed(3)),
-      liveness_mode: "passive+active",
+      liveness_mode: livenessMode === "passive+active" && livenessRef.current?.done ? "passive+active" : "passive",
       lat: position?.lat, lng: position?.lng, gps_accuracy: position?.accuracy,
       idempotency_key: crypto.randomUUID(),
       nonce: crypto.randomUUID(),
@@ -256,6 +264,7 @@ export function AttendPage() {
               <li>• Cari pencahayaan cukup, hindari lampu tepat di belakang</li>
               <li>• Lepas masker/topi bila diminta</li>
               <li>• Tahan posisi sejenak sampai bingkai berubah hijau</li>
+              {livenessMode !== "passive+active" && <li>• Mode cepat aktif: tanpa tantangan kedip/tengok</li>}
             </ul>
           </Card>
           {position && (

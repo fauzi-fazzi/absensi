@@ -122,12 +122,18 @@ attendanceRoutes.post("/api/attendance/scan", async (ctx) => {
     if (!embedding) reject("missing_embedding", "Data wajah tidak terkirim. Ulangi scan.", "missing_embedding");
     const matches = matchTemplates(embedding!, { employeeId });
     serverScore = matches[0]?.score ?? 0;
-    if (serverScore < settingNum("gray_zone_low_cosine")) {
+    const grayLow = settingNum("gray_zone_low_cosine");
+    const threshold = settingNum("match_threshold_cosine");
+    if (serverScore < grayLow) {
       const emp = getEmployeeOr404(employeeId);
       if (emp.enrollment_status !== "enrolled") reject("not_enrolled", "Wajah belum terdaftar. Hubungi HRD untuk enrollment.", "not_enrolled");
       reject("face_mismatch", "Wajah tidak cocok dengan data Anda. Coba lagi dengan pencahayaan lebih baik.", "face_mismatch", { score: Number(serverScore.toFixed(4)) });
     }
-    if (serverScore < settingNum("match_threshold_cosine")) flags.push("gray_zone_online");
+    if (serverScore < threshold) {
+      // Zona abu-abu: minta scan ulang (FR-ATT-05), jangan lolos diam-diam
+      logScanAttempt({ deviceId, employeeId, locationId, result: "gray_zone", failReason: "gray_zone", matchScore: serverScore, livenessScore, livenessMode, eventTime: eventTime.toISOString() });
+      throw new HttpError(422, `Kemiripan wajah sedang (${Math.round(serverScore * 100)}%). Ulangi scan dengan pencahayaan lebih baik dan wajah menghadap kamera.`, "gray_zone", { score: Number(serverScore.toFixed(4)) });
+    }
   } else {
     if (!ctx.device) throw new HttpError(401, "Device token kiosk diperlukan.", "unauthorized");
     if (body.employee_id != null) {
@@ -347,7 +353,13 @@ attendanceRoutes.get("/api/attendance/last-status", async (ctx) => {
   const tz = employeeTimezone(employeeId);
   const suggested = last ? (last.type === "in" ? "out" : "in") : "in";
   const todayRow = dailyRecap([employeeRef(employeeId)!], localDate(new Date(), tz))[0];
-  return ctx.json({ last: last ? attendanceDto(last) : null, suggested_type: suggested, today: todayRow, leave: leaveBalance(employeeId) });
+  return ctx.json({
+    last: last ? attendanceDto(last) : null,
+    suggested_type: suggested,
+    today: todayRow,
+    leave: leaveBalance(employeeId),
+    liveness: { mode: setting("liveness_mode"), threshold: settingNum("liveness_threshold") },
+  });
 }, { auth: "user" });
 
 /* ------------------------------ Scan attempts ---------------------------- */

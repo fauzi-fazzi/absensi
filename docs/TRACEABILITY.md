@@ -40,7 +40,7 @@ Legenda: ✅ terimplementasi · ◐ sebagian (lihat catatan) · ⏳ belum (roadm
 | ID | Status | Implementasi |
 |---|---|---|
 | FR-LIV-01 | ◐ | Passive heuristik multi-frame: mikromotion, analisis spektral moiré (FFT 2D), glare, tekstur, kedipan. Titik integrasi PAD terlatih tersedia (`passiveLivenessScore`) |
-| FR-LIV-02 | ✅ | Active challenge acak tiap sesi (kedip / tengok kiri / kanan), urutan acak |
+| FR-LIV-02 | ✅ | Active challenge acak (kedip / tengok kiri / kanan). Default `liveness_mode=passive` = tanpa tantangan agar absensi cepat; ubah ke `passive+active` via Pengaturan untuk mode ketat |
 | FR-LIV-03 | ◐ | Tahan foto cetak/layar/video dasar via heuristik; topeng 3D/deepfake di roadmap |
 | FR-LIV-04 | ◐ | Browser: deteksi webdriver/secure-context + flag integritas; native Play Integrity/App Attest = roadmap |
 | FR-LIV-05 | ✅ | Skor liveness di log; ambang & mode diatur Super Admin |
@@ -111,7 +111,7 @@ Legenda: ✅ terimplementasi · ◐ sebagian (lihat catatan) · ⏳ belum (roadm
 | NFR-PERF-05..06 | ✅ | API in-process; dashboard ringan |
 | NFR-PERF-07 | ◐ | Kapasitas pilot; arsitektur siap horizontal (stateless) |
 | NFR-PERF-08 | ✅ | Kamera aktif hanya saat halaman scan |
-| NFR-ACC-01..06 | ◐ | Quality gate & fairness monitoring (FRR per segmen) = roadmap; threshold wajib kalibrasi pilot |
+| NFR-ACC-01..06 | ◐ | Quality gate ✅; threshold dikalibrasi awal (0.90/0.85, pengukuran: same-person 0.89–0.95 vs cross-person 0.77–0.88); fairness monitoring (FRR per segmen) = roadmap |
 | NFR-SEC-01..13 | ◐ | Enkripsi, JWT, RBAC, audit, rate limit, replay protection ✅; certificate pinning, pentest, KMS produksi, backup teruji = roadmap |
 | NFR-REL-01..04 | ◐ | Offline-first kiosk ✅; uptime/HA bergantung deployment |
 | NFR-UX-01 | ◐ | UI Bahasa Indonesia penuh; kamus EN belum tersedia |

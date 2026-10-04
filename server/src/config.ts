@@ -55,9 +55,9 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   company_timezone: "Asia/Jakarta",
   enrollment_min_frames: "5",
   enrollment_min_quality: "50",
-  match_threshold_cosine: "0.82",       // FR-ATT-04 (threshold atas)
-  gray_zone_low_cosine: "0.74",         // FR-ATT-05 (threshold bawah -> zona abu-abu)
-  duplicate_threshold_cosine: "0.88",   // FR-ENR-06
+  match_threshold_cosine: "0.90",       // FR-ATT-04 (threshold atas) - dikalibrasi 2026-10: same-person >=0.95, cross-person 0.77-0.90
+  gray_zone_low_cosine: "0.85",         // FR-ATT-05 (threshold bawah -> zona abu-abu, wajib scan ulang)
+  duplicate_threshold_cosine: "0.94",   // FR-ENR-06
   liveness_threshold: "0.6",            // FR-LIV-05
   liveness_mode: "passive",             // passive | passive+active (FR-LIV-01/02)
   liveness_second_opinion_rate: "0.05", // FR-LIV-06 sampling server-side

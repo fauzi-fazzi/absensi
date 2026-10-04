@@ -96,8 +96,8 @@ data/              database, upload, secret (auto-generate, jangan di-commit)
 
 ## 5. Catatan Produksi & Limitasi
 
-- **Threshold** `match_threshold_cosine` (default 0.82 ≈ euclidean 0.6 pada embedding face-api 128-d) adalah titik awal; **kalibrasi dengan data pilot** untuk mencapai FAR ≤ 0.1% / FRR ≤ 3% (NFR-ACC-01). Konversi: `cos = 1 − d²/2`.
-- **Liveness** saat ini kombinasi heuristik (multi-frame, analisis spektral moiré, glare, mikromotion) + active challenge. Untuk target APCER ≤ 1% (FR-LIV-03) ganti dengan model PAD terlatih (MiniFASNet/DeepPixBiS) — antarmuka `passiveLivenessScore()` sudah disiapkan sebagai titik integrasi.
+- **Threshold** `match_threshold_cosine` (default **0.90**; zona abu-abu 0.85) dikalibrasi awal dari pengukuran nyata: wajah sama antar-frame 0.89–0.95, antar-orang 0.77–0.88, sehingga 0.82 terlalu rendah (foto orang lain bisa lolos). Wajib dikalibrasi ulang dengan data pilot untuk FAR ≤ 0.1% / FRR ≤ 3% (NFR-ACC-01). Konversi ke euclidean face-api: `d = √(2 − 2·cos)`.
+- **Liveness** saat ini kombinasi heuristik (multi-frame, analisis spektral moiré, glare, mikromotion) + active challenge. Default `liveness_mode=passive`: absen mobile **tanpa tantangan kedip/tengok** (lebih cepat); ubah ke `passive+active` via Pengaturan untuk mode ketat. Kiosk tetap meminta tantangan hanya saat skor liveness mencurigakan. Untuk target APCER ≤ 1% (FR-LIV-03) ganti dengan model PAD terlatih (MiniFASNet/DeepPixBiS) — antarmuka `passiveLivenessScore()` sudah disiapkan sebagai titik integrasi.
 - **Deteksi mock location** di browser terbatas (akurasi/timestamp/webdriver); aplikasi Android native wajib memakai `isFromMockProvider` + Play Integrity (FR-LIV-04). Field `integrity_failed`/`is_mock_location` sudah mengalir ke log & anomali.
 - **Kunci enkripsi** di demo dibuat otomatis di `data/.secrets.json`. Produksi: gunakan KMS/secret manager (`BIOMETRIC_MASTER_KEY`, `JWT_SECRET`) dan rotasi kunci (NFR-SEC-01).
 - **Kiosk PWA** menyimpan signing secret di IndexedDB (terbaik yang tersedia di browser). Untuk keamanan setara Android Keystore gunakan kiosk native.
