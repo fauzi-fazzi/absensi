@@ -1,0 +1,110 @@
+/** Hook kamera + deteksi wajah berkelanjutan (dipakai halaman kiosk, absen, enrollment). */
+import { useEffect, useRef, useState } from "react";
+import { assessQuality, detectFace, loadFaceEngine, type FaceSample, type QualityResult } from "../lib/face";
+
+export type EngineState = "loading" | "ready" | "error";
+
+export function useFaceCamera(options: {
+  onSample: (sample: FaceSample, quality: QualityResult) => void;
+  intervalMs?: number;
+  paused?: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [engine, setEngine] = useState<EngineState>("loading");
+  const [message, setMessage] = useState("Menyiapkan kamera...");
+  const [error, setError] = useState<string | null>(null);
+  const onSampleRef = useRef(options.onSample);
+  onSampleRef.current = options.onSample;
+  const pausedRef = useRef(options.paused ?? false);
+  pausedRef.current = options.paused ?? false;
+
+  useEffect(() => {
+    let stream: MediaStream | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+    let ready = false;
+    let busy = false;
+
+    const loop = async () => {
+      if (disposed) return;
+      const video = videoRef.current;
+      if (ready && video && !busy && !pausedRef.current) {
+        busy = true;
+        try {
+          const sample = await detectFace(video);
+          if (sample) onSampleRef.current(sample, assessQuality(video, sample));
+        } catch { /* frame gagal - lanjut */ }
+        busy = false;
+      }
+      timer = setTimeout(loop, options.intervalMs ?? 130);
+    };
+
+    (async () => {
+      try {
+        const f = await loadFaceEngine((m) => setMessage(m));
+        if (!f) throw new Error("engine");
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error("Kamera tidak didukung browser ini.");
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          await video.play().catch(() => {});
+        }
+        ready = true;
+        setEngine("ready");
+        setMessage("Posisikan wajah di dalam bingkai");
+        loop();
+      } catch (e: any) {
+        if (disposed) return;
+        setEngine("error");
+        setError(cameraErrorMessage(e));
+        setMessage(cameraErrorMessage(e));
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      if (timer) clearTimeout(timer);
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { videoRef, engine, message, setMessage, error };
+}
+
+function cameraErrorMessage(e: any): string {
+  const name = e?.name ?? "";
+  if (name === "NotAllowedError" || name === "SecurityError") return "Izin kamera ditolak. Aktifkan izin kamera lalu muat ulang halaman.";
+  if (name === "NotFoundError") return "Kamera tidak ditemukan pada perangkat ini.";
+  if (name === "NotReadableError") return "Kamera sedang dipakai aplikasi lain. Tutup aplikasi tersebut lalu coba lagi.";
+  return e?.message ?? "Kamera gagal dimuat.";
+}
+
+export function CameraView({ videoRef, message, tone = "neutral", overlay, children, className = "" }: {
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  message?: string;
+  tone?: "neutral" | "ok" | "fail" | "warn";
+  overlay?: React.ReactNode;
+  children?: React.ReactNode;
+  className?: string;
+}) {
+  const toneClass = tone === "ok" ? "ok" : tone === "fail" ? "fail" : "";
+  const messageColor = tone === "ok" ? "bg-emerald-600" : tone === "fail" ? "bg-red-600" : tone === "warn" ? "bg-amber-600" : "bg-slate-900/80";
+  return (
+    <div className={`relative overflow-hidden rounded-2xl bg-slate-900 ${className}`}>
+      <video ref={videoRef} playsInline muted className="h-full w-full object-cover" />
+      <div className={`scan-oval ${toneClass}`}><div /></div>
+      {overlay}
+      {message && (
+        <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center px-4">
+          <div className={`rounded-full px-4 py-1.5 text-center text-sm font-medium text-white shadow-lg ${messageColor}`}>{message}</div>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}

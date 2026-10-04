@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+.env
+.env.local
+*.log
+.DS_Store
+web/public/vendor/face-api*.js.map

@@ -1,0 +1,14 @@
+{
+  "name": "@faceattend/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "seed": "bun src/db/seed.ts",
+    "test": "bun test tests"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.1.14"
+  }
+}

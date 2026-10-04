@@ -1,0 +1,21 @@
+{
+  "name": "faceattend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "FaceAttend - Aplikasi Absensi Berbasis Scan Wajah (Face Recognition Attendance)",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "setup": "bun install",
+    "seed": "bun run --cwd server seed",
+    "dev:server": "bun run --cwd server dev",
+    "dev:web": "bun run --cwd web dev",
+    "build": "bun run --cwd web build",
+    "start": "bun run --cwd server start",
+    "test": "bun test server/tests",
+    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.1.14",
+    "typescript": "^5.7.2"
+  }
+}

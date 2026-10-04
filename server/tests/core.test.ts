@@ -1,0 +1,274 @@
+/**
+ * Test logika bisnis backend (NFR-CMP-04).
+ * Menggunakan database sementara terpisah dari data demo.
+ */
+import { describe, expect, test, beforeAll } from "bun:test";
+import { rmSync, mkdirSync } from "node:fs";
+
+const TEST_DIR = "/tmp/opencode/faceattend-test";
+process.env.DB_PATH = `${TEST_DIR}/test.db`;
+process.env.DATA_DIR = TEST_DIR;
+process.env.DISABLE_RATE_LIMIT = "1";
+rmSync(TEST_DIR, { recursive: true, force: true });
+mkdirSync(TEST_DIR, { recursive: true });
+
+const dbMod = await import("../src/db/index.ts");
+const { migrate, insert, run, get, db, setting } = dbMod;
+const attendance = await import("../src/lib/attendance.ts");
+const { computeStatus, assertNoDuplicate, determineType, resolveShift, leaveBalance } = attendance;
+const geo = await import("../src/lib/geo.ts");
+const { haversineMeters, validateGeofence, speedAnomaly } = geo;
+const crypto = await import("../src/lib/crypto.ts");
+const { signJwt, verifyJwt, encryptEmbedding, decryptEmbedding, cosineSimilarity, l2normalize, totp, verifyTotp, signPayload, sha256 } = crypto;
+const time = await import("../src/lib/time.ts");
+const { zonedTimeToUtc, localDate, addDays, daysBetween, monthRange, minutesFromHHMM } = time;
+const { createXlsx } = await import("../src/lib/xlsx.ts");
+const { createPdf } = await import("../src/lib/pdf.ts");
+const { createZip, crc32 } = await import("../src/lib/zip.ts");
+const { employeeScope, canViewEmployee } = await import("../src/lib/rbac.ts");
+
+let deptId = 0, empId = 0, emp2Id = 0, managerEmpId = 0, shiftId = 0, locId = 0;
+const TZ = "Asia/Jakarta";
+
+beforeAll(() => {
+  migrate();
+  deptId = insert("departments", { code: "TST", name: "Test Dept" });
+  managerEmpId = insert("employees", { nip: "T-MGR", name: "Manajer Test", department_id: deptId, status: "active" });
+  empId = insert("employees", { nip: "T-001", name: "Karyawan Test", department_id: deptId, manager_id: managerEmpId, status: "active", timezone: TZ });
+  emp2Id = insert("employees", { nip: "T-002", name: "Karyawan Dua", department_id: deptId, status: "active", timezone: TZ });
+  run("UPDATE employees SET manager_id = ? WHERE id = ?", managerEmpId, empId);
+  shiftId = insert("shifts", { name: "Test Pagi", start_time: "07:00", end_time: "15:00", tolerance_min: 10, break_min: 60, crosses_midnight: 0, timezone: TZ });
+  insert("shift_assignments", { employee_id: empId, shift_id: shiftId, effective_from: "2026-01-01", effective_to: null });
+  locId = insert("locations", { code: "T-LOC", name: "Lokasi Test", lat: -6.175392, lng: 106.827153, radius_m: 100, policy: "strict", timezone: TZ });
+  insert("employee_locations", { employee_id: empId, location_id: locId });
+});
+
+describe("waktu & zona waktu (NFR-CMP-05)", () => {
+  test("konversi waktu lokal ke UTC", () => {
+    expect(zonedTimeToUtc("2026-10-05", "08:00", TZ).toISOString()).toBe("2026-10-05T01:00:00.000Z");
+  });
+  test("tanggal lokal dari timestamp UTC", () => {
+    expect(localDate("2026-10-05T17:30:00Z", TZ)).toBe("2026-10-06");
+    expect(localDate("2026-10-05T16:59:00Z", TZ)).toBe("2026-10-05");
+  });
+  test("aritmetika tanggal", () => {
+    expect(addDays("2026-10-31", 1)).toBe("2026-11-01");
+    expect(daysBetween("2026-10-01", "2026-10-05")).toBe(5);
+    expect(daysBetween("2026-10-05", "2026-10-05")).toBe(1);
+    expect(monthRange("2026-02")).toEqual({ start: "2026-02-01", end: "2026-02-28" });
+    expect(minutesFromHHMM("07:30")).toBe(450);
+  });
+});
+
+describe("kriptografi & privasi (NFR-SEC-01/04)", () => {
+  test("embedding terenkripsi AES-256-GCM roundtrip", () => {
+    const vec = l2normalize(Array.from({ length: 128 }, (_, i) => Math.sin(i)));
+    const enc = encryptEmbedding(vec);
+    expect(enc.length).toBeGreaterThan(128 * 4);
+    const dec = decryptEmbedding(enc);
+    expect(dec.length).toBe(128);
+    expect(cosineSimilarity(vec, dec)).toBeCloseTo(1, 6);
+  });
+  test("ciphertext yang dimodifikasi ditolak (auth tag)", () => {
+    const enc = encryptEmbedding([0.1, 0.2, 0.3, 0.4]);
+    enc[enc.length - 1] ^= 0xff;
+    expect(() => decryptEmbedding(enc)).toThrow();
+  });
+  test("cosine similarity", () => {
+    expect(cosineSimilarity([1, 0, 0], [1, 0, 0])).toBeCloseTo(1);
+    expect(cosineSimilarity([1, 0, 0], [0, 1, 0])).toBeCloseTo(0);
+    expect(cosineSimilarity([1, 0], [-1, 0])).toBeCloseTo(-1);
+  });
+  test("JWT ditandatangani & deteksi manipulasi", () => {
+    const token = signJwt({ sub: 1, role: "hrd" }, 60);
+    const payload = verifyJwt(token);
+    expect(payload?.sub).toBe(1);
+    const [h, b, s] = token.split(".");
+    const tampered = `${h}.${Buffer.from(JSON.stringify({ sub: 999, role: "superadmin", exp: 9999999999 })).toString("base64url")}.${s}`;
+    expect(verifyJwt(tampered)).toBeNull();
+  });
+  test("TOTP verifikasi kode saat ini", () => {
+    const secret = "JBSWY3DPEHPK3PXP";
+    const code = totp(secret);
+    expect(code).toMatch(/^\d{6}$/);
+    expect(verifyTotp(secret, code)).toBe(true);
+    expect(verifyTotp(secret, "000000")).toBe(false);
+  });
+  test("HMAC signature perangkat stabil & peka perubahan", () => {
+    const sig1 = signPayload("secret", '{"a":1}');
+    const sig2 = signPayload("secret", '{"a":1}');
+    const sig3 = signPayload("secret", '{"a":2}');
+    expect(sig1).toBe(sig2);
+    expect(sig1).not.toBe(sig3);
+    expect(sha256("abc")).toHaveLength(64);
+  });
+});
+
+describe("geofencing (FR-GEO)", () => {
+  test("haversine Jakarta-Bandung ± 120 km", () => {
+    const d = haversineMeters(-6.175392, 106.827153, -6.9175, 107.6191);
+    expect(d).toBeGreaterThan(115_000);
+    expect(d).toBeLessThan(125_000);
+  });
+  test("di dalam radius diterima", () => {
+    const r = validateGeofence(empId, -6.1755, 106.8272, 10, new Date("2026-10-05T01:00:00Z"));
+    expect(r.ok).toBe(true);
+    expect(r.inside).toBe(true);
+  });
+  test("di luar radius strict ditolak dengan jarak", () => {
+    const r = validateGeofence(empId, -6.2, 106.85, 10, new Date("2026-10-05T01:00:00Z"));
+    expect(r.ok).toBe(false);
+    expect(r.distance_m).toBeGreaterThan(100);
+    expect(r.reason).toContain("luar area");
+  });
+  test("akurasi GPS buruk ditolak (FR-GEO-03)", () => {
+    const r = validateGeofence(empId, -6.1755, 106.8272, 120);
+    expect(r.ok).toBe(false);
+    expect(r.reason).toContain("Akurasi");
+  });
+  test("deteksi lompatan lokasi tidak wajar", () => {
+    insert("attendance_logs", {
+      employee_id: emp2Id, type: "in", event_time: new Date(Date.now() - 60_000).toISOString(),
+      server_time: new Date().toISOString(), work_date: "2026-10-05", status: "on_time",
+      lat: -6.175392, lng: 106.827153, source: "online", idempotency_key: `speed-${Date.now()}`,
+    });
+    const sp = speedAnomaly(emp2Id, -6.9175, 107.6191, new Date());
+    expect(sp.suspect).toBe(true);
+  });
+});
+
+describe("status kehadiran & shift (FR-ATT-03/07/08)", () => {
+  const date = "2026-10-05";
+  test("shift efektif ditemukan", () => {
+    const s = resolveShift(empId, date);
+    expect(s.name).toBe("Test Pagi");
+    expect(s.start_time).toBe("07:00");
+  });
+  test("check-in tepat waktu dalam toleransi", () => {
+    const st = computeStatus({ employeeId: empId, type: "in", eventTime: zonedTimeToUtc(date, "07:08", TZ), tz: TZ });
+    expect(st.status).toBe("on_time");
+  });
+  test("check-in terlambat menghitung menit", () => {
+    const st = computeStatus({ employeeId: empId, type: "in", eventTime: zonedTimeToUtc(date, "07:25", TZ), tz: TZ });
+    expect(st.status).toBe("late");
+    expect(st.late_minutes).toBe(15);
+  });
+  test("check-out pulang cepat", () => {
+    const st = computeStatus({ employeeId: empId, type: "out", eventTime: zonedTimeToUtc(date, "14:40", TZ), tz: TZ });
+    expect(st.status).toBe("early_leave");
+    expect(st.early_leave_minutes).toBe(20);
+  });
+  test("check-out lembur >= ambang 30 menit", () => {
+    const st = computeStatus({ employeeId: empId, type: "out", eventTime: zonedTimeToUtc(date, "15:45", TZ), tz: TZ });
+    expect(st.status).toBe("overtime");
+    expect(st.overtime_minutes).toBe(45);
+  });
+  test("check-out normal (di bawah ambang lembur)", () => {
+    const st = computeStatus({ employeeId: empId, type: "out", eventTime: zonedTimeToUtc(date, "15:15", TZ), tz: TZ });
+    expect(st.status).toBe("on_time");
+  });
+  test("hari libur mengalahkan status (FR-DSH-13)", () => {
+    insert("holidays", { date: "2026-10-06", name: "Libur Test" });
+    const st = computeStatus({ employeeId: empId, type: "in", eventTime: zonedTimeToUtc("2026-10-06", "07:00", TZ), tz: TZ });
+    expect(st.status).toBe("holiday");
+  });
+  test("izin disetujui memperbarui status (FR-LVE-03)", () => {
+    const id = insert("leave_requests", {
+      employee_id: emp2Id, type: "izin", start_date: "2026-10-07", end_date: "2026-10-07",
+      reason: "keperluan keluarga", status: "approved", current_level: 2,
+    });
+    const st = computeStatus({ employeeId: emp2Id, type: "in", eventTime: zonedTimeToUtc("2026-10-07", "07:00", TZ), tz: TZ });
+    expect(st.status).toBe("leave");
+    run("DELETE FROM leave_requests WHERE id = ?", id);
+  });
+  test("deteksi jenis absen otomatis", () => {
+    const at = new Date("2026-10-08T01:00:00Z");
+    expect(determineType(emp2Id, at, TZ)).toBe("in");
+    insert("attendance_logs", {
+      employee_id: emp2Id, type: "in", event_time: "2026-10-08T00:05:00Z",
+      server_time: "2026-10-08T00:05:00Z", work_date: "2026-10-08", status: "on_time", source: "online",
+      idempotency_key: `det-${Date.now()}`,
+    });
+    expect(determineType(emp2Id, at, TZ)).toBe("out");
+  });
+  test("anti-duplikat absen ganda (FR-ATT-07)", () => {
+    const base = new Date("2026-10-09T00:00:00Z");
+    insert("attendance_logs", {
+      employee_id: empId, type: "in", event_time: base.toISOString(), server_time: base.toISOString(),
+      work_date: "2026-10-09", status: "on_time", source: "online", idempotency_key: `dup-${Date.now()}`,
+    });
+    expect(() => assertNoDuplicate(empId, "in", new Date(base.getTime() + 60_000))).toThrow();
+    expect(() => assertNoDuplicate(empId, "in", new Date(base.getTime() + 5 * 60_000))).not.toThrow();
+  });
+  test("check-out tanpa check-in ditolak", () => {
+    expect(() => assertNoDuplicate(emp2Id, "out", new Date("2026-10-10T09:00:00Z"))).toThrow();
+  });
+  test("saldo cuti tahunan (FR-LVE-04)", () => {
+    const id = insert("leave_requests", {
+      employee_id: emp2Id, type: "cuti", start_date: "2026-03-02", end_date: "2026-03-04",
+      reason: "liburan", status: "approved", current_level: 2,
+    });
+    const bal = leaveBalance(emp2Id, 2026);
+    expect(bal.used).toBe(3);
+    expect(bal.remaining).toBe(Number(setting("leave_annual_quota")) - 3);
+    run("DELETE FROM leave_requests WHERE id = ?", id);
+  });
+});
+
+describe("RBAC (FR-DSH-08)", () => {
+  const mkUser = (role: any, employeeId: number | null) => ({ id: 1, email: "x@y.z", role, employeeId, name: "Test" });
+  test("HRD melihat semua karyawan", () => {
+    const scope = employeeScope(mkUser("hrd", null));
+    expect(scope.sql).toBe("1=1");
+  });
+  test("karyawan hanya melihat dirinya", () => {
+    const scope = employeeScope(mkUser("employee", empId));
+    expect(scope.sql).toContain("= ?");
+    expect(scope.params).toEqual([empId]);
+  });
+  test("manager melihat departemennya", () => {
+    const scope = employeeScope(mkUser("manager", managerEmpId));
+    expect(scope.sql).toContain("department_id IN");
+  });
+  test("canViewEmployee sesuai scope", () => {
+    expect(canViewEmployee(mkUser("hrd", null), emp2Id)).toBe(true);
+    expect(canViewEmployee(mkUser("employee", empId), emp2Id)).toBe(false);
+    expect(canViewEmployee(mkUser("manager", managerEmpId), empId)).toBe(true);
+    expect(canViewEmployee(mkUser("employee", empId), empId)).toBe(true);
+  });
+});
+
+describe("export laporan (FR-DSH-07)", () => {
+  test("ZIP valid dengan CRC32 & entri tersimpan", () => {
+    const zip = createZip([{ name: "hello.txt", data: new TextEncoder().encode("Halo FaceAttend") }]);
+    expect(zip[0]).toBe(0x50);
+    expect(zip[1]).toBe(0x4b);
+    const text = new TextDecoder().decode(zip);
+    expect(text).toContain("hello.txt");
+    expect(text).toContain("Halo FaceAttend");
+    expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
+  });
+  test("XLSX terbentuk (ZIP + worksheet XML)", () => {
+    const xlsx = createXlsx([{
+      name: "Rekap", columns: [{ header: "Nama", key: "name" }, { header: "Hadir", key: "present" }],
+      rows: [{ name: "Rina", present: 20 }],
+    }]);
+    const text = new TextDecoder().decode(xlsx);
+    expect(text).toContain("xl/worksheets/sheet1.xml");
+    expect(text).toContain("Rina");
+    expect(text).toContain("inlineStr");
+  });
+  test("PDF valid dengan judul & tabel", () => {
+    const pdf = createPdf({
+      title: "Rekap Harian", subtitle: "2026-10-05",
+      columns: [{ header: "Nama", key: "name", width: 100 }],
+      rows: [{ name: "Rina Anggraini" }],
+    });
+    const text = new TextDecoder("latin1").decode(pdf);
+    expect(text.startsWith("%PDF-1.4")).toBe(true);
+    expect(text).toContain("%%EOF");
+    expect(text).toContain("Rekap Harian");
+    expect(text).toContain("Rina Anggraini");
+    expect(text).toContain("startxref");
+  });
+});
