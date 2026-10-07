@@ -37,9 +37,9 @@ body {
 .link { @apply text-brand-600 hover:text-brand-800 hover:underline; }
 
 /* Kamera / scan */
-.scan-oval { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.scan-oval { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; padding-bottom: 3.5rem; }
 .scan-oval > div {
-  width: 58%; aspect-ratio: 3/4; max-height: 82%;
+  width: 68%; aspect-ratio: 3/4; max-height: 88%;
   border: 3px solid rgba(255,255,255,.85); border-radius: 50% / 42%;
   box-shadow: 0 0 0 9999px rgba(2, 6, 23, .55);
   transition: border-color .2s;

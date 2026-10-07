@@ -222,16 +222,16 @@ export function AttendPage() {
           ) : phase === "result" && result ? (
             <ResultCard result={result} />
           ) : (
-            <CameraView videoRef={videoRef} message={engine === "ready" ? statusMsg : message} tone={tone} className="aspect-[4/3] w-full">
+            <CameraView videoRef={videoRef} message={engine === "ready" ? statusMsg : message} tone={tone} className="aspect-[3/4] w-full sm:aspect-[4/3]">
               <div className="absolute inset-x-0 bottom-0 space-y-2 bg-gradient-to-t from-slate-900/90 to-transparent p-4">
                 <div className="flex items-center gap-3">
                   <span className="w-20 text-xs text-white/80">Kualitas</span>
-                  <div className="flex-1"><ProgressBar value={quality} tone={quality > 60 ? "emerald" : quality > 40 ? "amber" : "red"} /></div>
+                  <div className="flex-1"><ProgressBar value={quality} tone={quality > 60 ? "emerald" : quality > 40 ? "amber" : "red"} track="dark" /></div>
                   <span className="w-10 text-right text-xs font-semibold text-white">{quality}</span>
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="w-20 text-xs text-white/80">Liveness</span>
-                  <div className="flex-1"><ProgressBar value={liveness * 100} tone={liveness > 0.6 ? "emerald" : "amber"} /></div>
+                  <div className="flex-1"><ProgressBar value={liveness * 100} tone={liveness > 0.6 ? "emerald" : "amber"} track="dark" /></div>
                   <span className="w-10 text-right text-xs font-semibold text-white">{Math.round(liveness * 100)}</span>
                 </div>
               </div>

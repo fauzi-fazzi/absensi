@@ -154,18 +154,35 @@ export function CameraView({ videoRef, message, tone = "neutral", overlay, child
   className?: string;
 }) {
   const toneClass = tone === "ok" ? "ok" : tone === "fail" ? "fail" : "";
-  const messageColor = tone === "ok" ? "bg-emerald-600" : tone === "fail" ? "bg-red-600" : tone === "warn" ? "bg-amber-600" : "bg-slate-900/80";
   return (
-    <div className={`relative overflow-hidden rounded-2xl bg-slate-900 ${className}`}>
-      <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" />
-      <div className={`scan-oval ${toneClass}`}><div /></div>
-      {overlay}
+    <div>
+      <div className={`relative overflow-hidden rounded-2xl bg-slate-900 ${className}`}>
+        <video ref={videoRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+        <div className={`scan-oval ${toneClass}`}><div /></div>
+        {overlay}
+        {children}
+      </div>
       {message && (
-        <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center px-4">
-          <div className={`rounded-full px-4 py-1.5 text-center text-sm font-medium text-white shadow-lg ${messageColor}`}>{message}</div>
+        <div role="status" aria-live="polite" className={`mt-2 flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-center text-[13px] font-medium leading-snug shadow-sm transition-colors sm:text-sm ${CAMERA_TONE[tone]}`}>
+          <ToneIcon tone={tone} />
+          <span>{message}</span>
         </div>
       )}
-      {children}
     </div>
   );
+}
+
+const CAMERA_TONE: Record<"neutral" | "ok" | "fail" | "warn", string> = {
+  neutral: "bg-slate-800 text-slate-100",
+  ok: "bg-emerald-600 text-white",
+  warn: "bg-amber-500 text-white",
+  fail: "bg-red-600 text-white",
+};
+
+function ToneIcon({ tone }: { tone: "neutral" | "ok" | "fail" | "warn" }) {
+  const cls = "h-4 w-4 shrink-0";
+  if (tone === "ok") return <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>;
+  if (tone === "fail") return <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" /></svg>;
+  if (tone === "warn") return <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path strokeLinecap="round" d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /></svg>;
+  return <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path strokeLinecap="round" d="M12 16v-5M12 8h.01" /></svg>;
 }

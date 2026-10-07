@@ -143,10 +143,11 @@ export function Tabs({ tabs, active, onChange }: { tabs: { key: string; label: s
   );
 }
 
-export function ProgressBar({ value, tone = "brand" }: { value: number; tone?: "brand" | "emerald" | "amber" | "red" }) {
+export function ProgressBar({ value, tone = "brand", track = "light" }: { value: number; tone?: "brand" | "emerald" | "amber" | "red"; track?: "light" | "dark" }) {
   const tones = { brand: "bg-brand-500", emerald: "bg-emerald-500", amber: "bg-amber-500", red: "bg-red-500" };
+  const tracks = { light: "bg-slate-100", dark: "bg-white/20" };
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+    <div className={`h-2 w-full overflow-hidden rounded-full ${tracks[track]}`}>
       <div className={`h-full rounded-full transition-all ${tones[tone]}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
     </div>
   );
