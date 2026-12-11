@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<title>Panduan Presensi Karyawan — FaceAttend</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 210mm; min-height: 297mm; padding: 9mm 10mm 7mm;
+    font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    color: #0f172a; font-size: 9.3pt; line-height: 1.34;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding-bottom: 7px; border-bottom: 2.5px solid #4f46e5; }
+  .logo { width: 34px; height: 34px; border-radius: 9px; background: #4f46e5; color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+  .logo svg { width: 20px; height: 20px; }
+  h1 { font-size: 15.5pt; margin: 0; letter-spacing: -0.2px; }
+  .sub { color: #475569; font-size: 8.6pt; margin-top: 1px; }
+  .meta { margin-left: auto; text-align: right; font-size: 8pt; color: #64748b; line-height: 1.4; }
+  .meta b { color: #0f172a; }
+
+  .flow { display: flex; align-items: stretch; gap: 0; margin: 8px 0 10px; }
+  .flow .node { flex: 1; border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 8px; padding: 5px 6px; text-align: center; font-size: 7.8pt; font-weight: 600; color: #334155; }
+  .flow .arrow { display: flex; align-items: center; justify-content: center; width: 14px; color: #94a3b8; font-weight: 700; }
+  .flow .node.first { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+
+  h2 { font-size: 10.2pt; margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+  h2 .dot { width: 7px; height: 7px; border-radius: 50%; background: #4f46e5; display: inline-block; }
+  .section { margin-bottom: 6px; }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 7px 8px; background: #fff; }
+  .card .head { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+  .num { width: 19px; height: 19px; border-radius: 6px; background: #4f46e5; color: #fff; font-size: 8.5pt; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: none; }
+  .card .title { font-weight: 700; font-size: 9pt; }
+  .card ul { margin: 3px 0 0; padding-left: 13px; color: #475569; }
+  .card li { margin: 1.5px 0; }
+  .ic { width: 15px; height: 15px; color: #4f46e5; flex: none; }
+  .ic.g { color: #059669; }
+  .ic.a { color: #d97706; }
+
+  .cols { display: grid; grid-template-columns: 1.05fr 1fr; gap: 8px; }
+
+  .req { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+  .req .row { display: flex; gap: 7px; padding: 6px 8px; border-top: 1px solid #f1f5f9; }
+  .req .row:first-child { border-top: 0; }
+  .req .row .ic { margin-top: 1px; }
+  .req .row b { display: block; font-size: 8.8pt; }
+  .req .row span { color: #475569; font-size: 8.3pt; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 8.2pt; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  th { background: #f8fafc; color: #334155; font-size: 7.8pt; text-transform: uppercase; letter-spacing: .3px; }
+  td.msg { color: #b91c1c; font-weight: 600; width: 38%; }
+  tr:last-child td { border-bottom: 0; }
+
+  .rules { border: 1px solid #fde68a; background: #fffbeb; border-radius: 10px; padding: 7px 9px; }
+  .rules h3 { margin: 0 0 3px; font-size: 9pt; color: #92400e; display: flex; align-items: center; gap: 5px; }
+  .rules ul { margin: 2px 0 0; padding-left: 14px; color: #78350f; font-size: 8.3pt; }
+  .rules li { margin: 1.5px 0; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 5px 10px; padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; font-size: 7.8pt; color: #334155; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; }
+  .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+  .footer { margin-top: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 7.6pt; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 5px; }
+  .footer b { color: #0f172a; }
+  .badge { display: inline-block; background: #eef2ff; color: #3730a3; border-radius: 999px; padding: 2px 8px; font-weight: 700; font-size: 7.6pt; }
+
+  .approval { display: flex; align-items: center; gap: 4px; margin: 4px 0 5px; }
+  .approval .who { flex: 1; text-align: center; border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 7px; padding: 4px 3px; font-size: 8pt; font-weight: 600; color: #334155; }
+  .approval .ar { color: #94a3b8; font-weight: 700; }
+</style>
+</head>
+<body>
+
+  <div class="brand">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>
+        <circle cx="12" cy="10" r="2.4"/><path d="M7.5 17c.8-2 2.5-3 4.5-3s3.7 1 4.5 3"/>
+      </svg>
+    </div>
+    <div>
+      <h1>Panduan Presensi Karyawan</h1>
+      <div class="sub">Presensi Face ID · PT Amarilys Karisma Gemilang</div>
+    </div>
+    <div class="meta">
+      <div><b>Beranda:</b> /#/</div>
+      <div><b>Absen:</b> /#/attend</div>
+      <div><b>Riwayat:</b> /#/my-history</div>
+      <div><b>Pengajuan:</b> /#/my-leave</div>
+    </div>
+  </div>
+
+  <div class="flow">
+    <div class="node first">1 · Login</div><div class="arrow">›</div>
+    <div class="node first">2 · Daftar Wajah<br><span style="font-weight:400;font-size:7pt">(sekali saja)</span></div><div class="arrow">›</div>
+    <div class="node">3 · Absen Berangkat</div><div class="arrow">›</div>
+    <div class="node">4 · Bekerja</div><div class="arrow">›</div>
+    <div class="node">5 · Absen Pulang</div><div class="arrow">›</div>
+    <div class="node">6 · Riwayat</div>
+  </div>
+
+  <div class="section">
+    <h2><span class="dot"></span>Alur harian di aplikasi</h2>
+    <div class="steps">
+      <div class="card">
+        <div class="head">
+          <div class="num">1</div>
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.8-3.4 3.1-5 6-5s5.2 1.6 6 5"/><path d="M18 8v6M15 11h6"/></svg>
+          <div class="title">Daftar Wajah (sekali)</div>
+        </div>
+        <ul>
+          <li>Buka <b>Absen Saya</b> → <b>Daftarkan Wajah Saya</b>.</li>
+          <li>Setujui pemberitahuan privasi bila diminta.</li>
+          <li>Ambil ±5 frame: hadap lurus, cahaya cukup, tanpa masker/topi.</li>
+          <li>Ulangi jika muncul pesan kualitas (gelap/blur/terlalu jauh).</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="head">
+          <div class="num">2</div>
+          <svg class="ic g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          <div class="title">Absen Berangkat</div>
+        </div>
+        <ul>
+          <li>Pilih tombol <b>Absen Berangkat</b> (kamera baru terbuka).</li>
+          <li>Izinkan akses lokasi. Pastikan berada di area kantor.</li>
+          <li>Hadapkan wajah sampai bingkai hijau &amp; terkirim.</li>
+          <li>Tombol Berangkat otomatis terkunci setelah berhasil.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="head">
+          <div class="num">3</div>
+          <svg class="ic a" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+          <div class="title">Absen Pulang</div>
+        </div>
+        <ul>
+          <li>Setelah selesai bekerja, pilih <b>Absen Pulang</b>.</li>
+          <li>Scan wajah seperti saat berangkat.</li>
+          <li>Bila Berangkat &amp; Pulang selesai, presensi hari itu lengkap.</li>
+          <li>Jam kerja, terlambat, dan lembur dihitung otomatis.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="cols section">
+    <div>
+      <h2><span class="dot"></span>Pengajuan (menu “Pengajuan Saya”)</h2>
+      <div class="req">
+        <div class="row">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>
+          <div><b>Cuti / Izin / Sakit</b><span>Pilih jenis cuti (Tahunan atau normatif: Menikah, Hamil, Khitan, dll.). Beberapa jenis wajib lampiran. Alur: Atasan → HRD.</span></div>
+        </div>
+        <div class="row">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11Z"/><path d="M9 10l2 2 4-4"/></svg>
+          <div><b>Tugas Luar</b><span>Untuk dinas di luar kantor. Isi koordinat (“Gunakan lokasi saya”), radius, dan waktu. Setelah disetujui, area itu muncul di Absen Saya.</span></div>
+        </div>
+        <div class="row">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12l4 4L19 6"/><path d="M3 20h18"/></svg>
+          <div><b>Koreksi Absen</b><span>Lupa berangkat/pulang? Ajukan koreksi + alasan. Bila disetujui, log absensi diperbarui otomatis.</span></div>
+        </div>
+      </div>
+
+      <div class="rules" style="margin-top:8px">
+        <h3>
+          <svg class="ic" style="width:14px;height:14px;color:#b45309" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+          Aturan penting
+        </h3>
+        <ul>
+          <li><b>1× berangkat &amp; 1× pulang</b> per hari kerja.</li>
+          <li>Wajah harus <b>milik sendiri</b>; memakai wajah orang lain ditolak &amp; dilaporkan.</li>
+          <li>Jangan memakai foto/video — liveness akan menolak.</li>
+          <li>Absen di luar area hanya sah bila ada <b>tugas luar</b> yang disetujui.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div>
+      <h2><span class="dot"></span>Jika muncul pesan</h2>
+      <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;margin-bottom:8px">
+        <table>
+          <thead><tr><th>Pesan</th><th>Yang harus dilakukan</th></tr></thead>
+          <tbody>
+            <tr><td class="msg">Di luar area kerja</td><td>Mendekat ke kantor, atau ajukan <b>Tugas Luar</b>.</td></tr>
+            <tr><td class="msg">Akurasi GPS rendah</td><td>Keluar ruangan / cari area terbuka, lalu coba lagi.</td></tr>
+            <tr><td class="msg">Wajah tidak cocok</td><td>Perbaiki pencahayaan, hadap lurus. Bila tetap, hubungi HRD.</td></tr>
+            <tr><td class="msg">Sudah absen hari ini</td><td>Berangkat hanya 1×/hari. Untuk kesalahan, ajukan <b>Koreksi</b>.</td></tr>
+            <tr><td class="msg">Terkunci sementara</td><td>Tunggu hitungan detik pada pesan, lalu ulangi.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2><span class="dot"></span>Riwayat &amp; status</h2>
+      <div class="card" style="padding:7px 9px">
+        <ul style="margin:0;padding-left:14px;color:#475569">
+          <li><b>Beranda</b> menampilkan status absen hari ini (belum/sudah berangkat/sudah pulang) dan notifikasi.</li>
+          <li><b>Riwayat Saya</b> menampilkan rekap bulan ini (hadir, terlambat, lembur, sisa cuti).</li>
+          <li>Tombol <b>Tampilan Kalender</b> memudahkan melihat hari bermasalah.</li>
+          <li>Status “Perlu Review” akan diputuskan HRD; Anda mendapat notifikasi.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="cols section" style="margin-bottom:0">
+    <div class="card">
+      <div class="head">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <div class="title">Alur persetujuan pengajuan</div>
+      </div>
+      <div class="approval">
+        <div class="who">Karyawan</div><div class="ar">›</div>
+        <div class="who">Atasan</div><div class="ar">›</div>
+        <div class="who">Security</div><div class="ar">›</div>
+        <div class="who">HRD (final)</div>
+      </div>
+      <ul style="margin:0;padding-left:14px;color:#475569">
+        <li><b>Cuti/izin:</b> atasan divisi, lalu <b>Security</b>, lalu HRD. <b>Koreksi absen:</b> cukup atasan.</li>
+        <li>Izin <b>setengah hari</b> dihitung 0,5 hari; pilih pagi/siang saat mengajukan.</li>
+        <li>Pantau status di <b>Pengajuan Saya</b> (Menunggu Atasan / Security / HRD / Disetujui).</li>
+        <li>Anda menerima notifikasi setiap kali pengajuan diputuskan.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="head">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.6-3 8-7 10-4-2-7-5.4-7-10V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg>
+        <div class="title">Privasi &amp; keamanan data</div>
+      </div>
+      <ul style="margin:0;padding-left:14px;color:#475569">
+        <li>Wajah disimpan sebagai <b>template terenkripsi</b>, bukan foto.</li>
+        <li>Perubahan atau pencabutan consent dilakukan melalui <b>HRD</b>.</li>
+        <li>Jangan bagikan akun atau minta orang lain absen untuk Anda.</li>
+        <li>Lokasi hanya diambil saat menekan tombol absen.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="legend" style="margin-top:8px">
+    <span class="chip"><span class="sw" style="background:#a7f3d0"></span>Tepat Waktu</span>
+    <span class="chip"><span class="sw" style="background:#fde68a"></span>Terlambat</span>
+    <span class="chip"><span class="sw" style="background:#fed7aa"></span>Pulang Cepat</span>
+    <span class="chip"><span class="sw" style="background:#bae6fd"></span>Lembur</span>
+    <span class="chip"><span class="sw" style="background:#ddd6fe"></span>Izin/Cuti</span>
+    <span class="chip"><span class="sw" style="background:#fecaca"></span>Alpa/Belum</span>
+    <span class="chip"><span class="sw" style="background:#e2e8f0"></span>Libur</span>
+  </div>
+
+  <div class="footer">
+    <div>Butuh bantuan? Hubungi <b>HRD</b> · <span class="badge">Jangan bagikan akun/QR Anda</span></div>
+    <div>Presensi Face ID v1.0 · Panduan karyawan · <b>Desember 2026</b></div>
+  </div>
+
+</body>
+</html>

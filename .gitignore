@@ -1,6 +1,8 @@
 node_modules/
 dist/
 data/
+reports/
+tmp-*
 .env
 .env.local
 *.log
