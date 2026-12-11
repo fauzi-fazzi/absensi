@@ -103,7 +103,7 @@ export function DevicesPage() {
     return (
       <div>
         <PageHeader title="Perangkat" />
-        <Card className="card-pad"><EmptyState title="Akses ditolak" description="Halaman perangkat hanya untuk HRD dan Super Admin." /></Card>
+        <Card className="card-pad"><EmptyState title="Akses ditolak" description="Halaman perangkat hanya untuk Super Admin." /></Card>
       </div>
     );
   }

@@ -36,6 +36,10 @@ export function ShiftsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Shift | null>(null);
   const [showAssign, setShowAssign] = useState(false);
+  const [quick, setQuick] = useState({
+    name: "Reguler", start_time: "09:00", end_time: "17:00", tolerance_min: 15, break_min: 60,
+  });
+  const [savingQuick, setSavingQuick] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,6 +51,11 @@ export function ShiftsPage() {
       ]);
       setShifts(s.items);
       setAssignments(a.items);
+      const reguler = s.items.find((x) => x.name === "Reguler") ?? s.items[0];
+      if (reguler) setQuick({
+        name: reguler.name, start_time: reguler.start_time, end_time: reguler.end_time,
+        tolerance_min: reguler.tolerance_min, break_min: reguler.break_min,
+      });
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -64,6 +73,19 @@ export function ShiftsPage() {
     } catch (e) {
       toast(errMsg(e), "error");
     }
+  };
+
+  const applyQuick = async () => {
+    if (!window.confirm("Terapkan jam kerja ini ke semua karyawan aktif? Penugasan lama akan ditutup hari ini.")) return;
+    setSavingQuick(true);
+    try {
+      const res = await api<{ assigned: number }>("/api/shifts/apply-default", {
+        body: { ...quick, apply_to_all: true, timezone: "Asia/Jakarta" },
+      });
+      toast(`Jam kerja disimpan dan diterapkan ke ${res.assigned} karyawan.`, "success");
+      load();
+    } catch (e) { toast(errMsg(e), "error"); }
+    finally { setSavingQuick(false); }
   };
 
   const removeAssignment = async (assignmentId: number) => {
@@ -85,6 +107,24 @@ export function ShiftsPage() {
       />
 
       {error && <div className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+
+      {isHrd && (
+        <Card className="card-pad mb-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-slate-900">Setup Cepat Jam Kerja</h2>
+              <p className="mt-0.5 text-xs text-slate-500">Atur jam masuk/pulang sekali klik, lalu terapkan ke seluruh karyawan aktif.</p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Nama Shift"><input className="input !w-32" value={quick.name} onChange={(e) => setQuick({ ...quick, name: e.target.value })} /></Field>
+              <Field label="Masuk"><input className="input !w-24" type="time" value={quick.start_time} onChange={(e) => setQuick({ ...quick, start_time: e.target.value })} /></Field>
+              <Field label="Pulang"><input className="input !w-24" type="time" value={quick.end_time} onChange={(e) => setQuick({ ...quick, end_time: e.target.value })} /></Field>
+              <Field label="Toleransi"><input className="input !w-20" type="number" min={0} value={quick.tolerance_min} onChange={(e) => setQuick({ ...quick, tolerance_min: Number(e.target.value) })} /></Field>
+              <button className="btn-primary" disabled={savingQuick} onClick={applyQuick}>{savingQuick ? "Menyimpan..." : "Simpan & Terapkan ke Semua"}</button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">

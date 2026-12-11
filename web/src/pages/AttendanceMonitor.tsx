@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errMsg, type AttendanceLog, type DailyRow } from "../lib/api";
 import { useToast } from "../lib/router";
 import {
-  Card, EmptyState, Field, PageHeader, Pagination, ScorePill, SourceBadge, Spinner, StatCard, StatusBadge, Tabs,
+  Card, ConfirmButton, EmptyState, Field, PageHeader, Pagination, ScorePill, SourceBadge, Spinner, StatCard, StatusBadge, Tabs,
 } from "../components/ui";
 import { downloadBlob, fmtDateTime, fmtDuration, todayLocal } from "../lib/format";
+import { useAuth } from "../lib/auth";
 
 type Department = { id: number; name: string };
 type LocationOption = { id: number; name: string; code: string };
@@ -178,6 +179,8 @@ function RecapTab() {
 /* -------------------------------- Log absensi ------------------------------ */
 
 function LogsTab() {
+  const { user } = useAuth();
+  const { toast } = useToast();
   const [from, setFrom] = useState(daysAgo(7));
   const [to, setTo] = useState(todayLocal());
   const [status, setStatus] = useState("");
@@ -190,6 +193,8 @@ function LogsTab() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [demoReset, setDemoReset] = useState(false);
+  const canDelete = user?.role === "superadmin" && demoReset;
 
   useEffect(() => {
     const t = setTimeout(() => { setSearch(searchInput); setPage(1); }, 350);
@@ -206,9 +211,10 @@ function LogsTab() {
       if (status) qs.set("status", status);
       if (source) qs.set("source", source);
       if (search) qs.set("search", search);
-      const data = await api<{ items: AttendanceLog[]; total: number }>(`/api/attendance/logs?${qs.toString()}`);
+      const data = await api<{ items: AttendanceLog[]; total: number; demo_reset?: boolean }>(`/api/attendance/logs?${qs.toString()}`);
       setItems(data.items);
       setTotal(data.total);
+      setDemoReset(!!data.demo_reset);
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -217,6 +223,16 @@ function LogsTab() {
   }, [page, limit, from, to, status, source, search]);
 
   useEffect(() => { load(); }, [load]);
+
+  const remove = async (log: AttendanceLog) => {
+    try {
+      await api(`/api/attendance/logs/${log.id}`, { method: "DELETE" });
+      toast(`Log ${log.type === "in" ? "masuk" : "pulang"} ${log.employee_name ?? ""} dihapus (mode demo).`, "success");
+      load();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -249,6 +265,12 @@ function LogsTab() {
         </div>
       </Card>
 
+      {canDelete && (
+        <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <b>Mode demo:</b> tombol <b>Hapus</b> menghapus log absensi permanen (tercatat di audit log). Nonaktifkan lewat Pengaturan → “Hapus Presensi (mode uji)” setelah demo.
+        </div>
+      )}
+
       {error && <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 
       <Card className="overflow-hidden">
@@ -258,7 +280,7 @@ function LogsTab() {
           ) : items.length === 0 ? (
             <EmptyState title="Tidak ada log" description="Tidak ada absensi pada filter ini." />
           ) : (
-            <table className="w-full min-w-[1050px]">
+            <table className={`w-full ${canDelete ? "min-w-[1130px]" : "min-w-[1050px]"}`}>
               <thead className="border-b border-slate-100 bg-slate-50/60">
                 <tr>
                   <th className="th">Waktu</th>
@@ -271,6 +293,7 @@ function LogsTab() {
                   <th className="th">Lokasi</th>
                   <th className="th">Perangkat</th>
                   <th className="th">Catatan</th>
+                  {canDelete && <th className="th">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -289,6 +312,17 @@ function LogsTab() {
                     <td className="td text-xs">{log.location_name ?? "-"}</td>
                     <td className="td text-xs">{log.device_name ?? "-"}</td>
                     <td className="td max-w-[260px] truncate text-xs text-slate-500" title={log.notes ?? ""}>{log.notes ?? "-"}</td>
+                    {canDelete && (
+                      <td className="td">
+                        <ConfirmButton
+                          className="btn-secondary !px-2.5 !py-1 text-xs !text-red-600"
+                          message={`hapus log ${log.type === "in" ? "masuk" : "pulang"} ${log.employee_name ?? ""}?`}
+                          onConfirm={() => remove(log)}
+                        >
+                          Hapus
+                        </ConfirmButton>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

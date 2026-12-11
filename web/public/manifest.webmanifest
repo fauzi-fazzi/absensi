@@ -1,7 +1,7 @@
 {
-  "name": "FaceAttend - Absensi Scan Wajah",
-  "short_name": "FaceAttend",
-  "description": "Aplikasi absensi berbasis pengenalan wajah dengan mode kiosk offline",
+  "name": "Presensi Face ID — PT Amarilys Karisma Gemilang",
+  "short_name": "Presensi AKG",
+  "description": "Aplikasi presensi berbasis pengenalan wajah",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0f172a",

@@ -51,22 +51,50 @@ const ToastCtx = createContext<{ toast: (msg: string, type?: "info" | "success" 
 export const useToast = () => useContext(ToastCtx);
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [items, setItems] = useState<{ id: number; msg: string; type: string }[]>([]);
+  const [queue, setQueue] = useState<{ id: number; msg: string; type: string }[]>([]);
+  const [current, setCurrent] = useState<{ id: number; msg: string; type: string } | null>(null);
+  const currentKeyRef = React.useRef("");
+
   const toast = (msg: string, type = "info") => {
-    const id = Date.now() + Math.random();
-    setItems((prev) => [...prev, { id, msg, type }]);
-    setTimeout(() => setItems((prev) => prev.filter((i) => i.id !== id)), 4200);
+    const key = `${type}:${msg}`;
+    if (currentKeyRef.current === key) return; // sudah tampil, jangan dobel
+    setQueue((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && `${last.type}:${last.msg}` === key) return prev;
+      return [...prev, { id: Date.now() + Math.random(), msg, type }];
+    });
   };
+
+  // Tampilkan satu per satu: antre, tidak menumpuk.
+  useEffect(() => {
+    if (current || queue.length === 0) return;
+    setCurrent(queue[0]);
+    setQueue((q) => q.slice(1));
+  }, [current, queue]);
+
+  useEffect(() => {
+    currentKeyRef.current = current ? `${current.type}:${current.msg}` : "";
+    if (!current) return;
+    const t = setTimeout(() => setCurrent(null), 5500);
+    return () => clearTimeout(t);
+  }, [current]);
+
   return (
     <ToastCtx.Provider value={{ toast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-sm">
-        {items.map((i) => (
-          <div key={i.id} className={`fade-up rounded-lg px-4 py-2.5 text-sm text-white shadow-lg ${
-            i.type === "success" ? "bg-emerald-600" : i.type === "error" ? "bg-red-600" : i.type === "warning" ? "bg-amber-600" : "bg-slate-800"
-          }`}>{i.msg}</div>
-        ))}
-      </div>
+      {current && (
+        <div className="fixed bottom-4 right-4 z-[100] max-w-sm">
+          <button
+            type="button"
+            onClick={() => setCurrent(null)}
+            className={`fade-up block w-full rounded-lg px-4 py-3 text-left text-sm text-white shadow-lg ${
+              current.type === "success" ? "bg-emerald-600" : current.type === "error" ? "bg-red-600" : current.type === "warning" ? "bg-amber-600" : "bg-slate-800"
+            }`}
+          >
+            {current.msg}
+          </button>
+        </div>
+      )}
     </ToastCtx.Provider>
   );
 }

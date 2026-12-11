@@ -26,6 +26,25 @@ const GROUPS: Group[] = [
         key: "liveness_mode", label: "Mode Liveness", type: "select",
         options: [{ value: "passive", label: "Passive" }, { value: "passive+active", label: "Passive + Active" }],
       },
+      {
+        key: "liveness_action", label: "Aksi Liveness", type: "select",
+        options: [
+          { value: "smile", label: "Tersenyum (paling mudah)" },
+          { value: "blink", label: "Berkedip" },
+          { value: "mouth_open", label: "Buka mulut" },
+          { value: "auto", label: "Otomatis (salah satu)" },
+        ],
+      },
+      {
+        key: "require_liveness_challenge", label: "Tantangan Liveness dari Server", type: "select",
+        options: [{ value: "1", label: "Wajib" }, { value: "0", label: "Tidak wajib" }],
+        hint: "Wajib: setiap scan mobile memakai token tantangan sekali pakai (anti replay).",
+      },
+      {
+        key: "require_liveness_evidence", label: "Bukti Frame Wajah", type: "select",
+        options: [{ value: "1", label: "Wajib" }, { value: "0", label: "Tidak wajib" }],
+        hint: "Wajib: scan mobile menyimpan 1 frame bukti untuk audit/sampling HRD.",
+      },
     ],
   },
   {
@@ -42,6 +61,11 @@ const GROUPS: Group[] = [
       { key: "failed_attempt_lock", label: "Batas Percobaan Gagal", type: "number" },
       { key: "failed_attempt_lock_min", label: "Durasi Kunci (menit)", type: "number" },
       { key: "overtime_min_minutes", label: "Minimum Lembur (menit)", type: "number" },
+      {
+        key: "allow_attendance_reset", label: "Hapus Presensi (mode uji)", type: "select",
+        options: [{ value: "0", label: "Nonaktif (disarankan)" }, { value: "1", label: "Aktif" }],
+        hint: "Khusus pengujian. Saat aktif, karyawan dapat menghapus presensi hari ini sendiri. Biarkan nonaktif untuk produksi.",
+      },
       {
         key: "kiosk_gray_zone_action", label: "Aksi Zona Abu-abu Kiosk", type: "select",
         options: [{ value: "rescan", label: "Scan Ulang" }, { value: "pin", label: "Minta PIN" }],
@@ -61,7 +85,16 @@ const GROUPS: Group[] = [
     fields: [
       { key: "retention_scan_evidence_days", label: "Retensi Bukti Scan (hari)", type: "number" },
       { key: "retention_template_resign_days", label: "Retensi Template Setelah Resign (hari)", type: "number" },
+      { key: "backup_retention_days", label: "Retensi Backup Database (hari)", type: "number" },
       { key: "consent_document_version", label: "Versi Dokumen Consent", type: "text" },
+    ],
+  },
+  {
+    title: "Keamanan Akun",
+    description: "Kebijakan login dan kunci akun.",
+    fields: [
+      { key: "login_max_failures", label: "Batas Gagal Login per Akun", type: "number", hint: "Setelah N kali gagal, akun dikunci sementara." },
+      { key: "login_lock_minutes", label: "Durasi Kunci Login (menit)", type: "number" },
     ],
   },
   {
@@ -69,6 +102,9 @@ const GROUPS: Group[] = [
     fields: [
       { key: "leave_annual_quota", label: "Kuota Cuti Tahunan (hari)", type: "number" },
       { key: "company_name", label: "Nama Perusahaan", type: "text" },
+      { key: "company_address", label: "Alamat Perusahaan (kop surat)", type: "text" },
+      { key: "public_url", label: "URL Publik Aplikasi", type: "text", hint: "Dipakai di QR surat, cth: https://absensi.perusahaan.co.id" },
+      { key: "company_code", label: "Kode Perusahaan (nomor surat)", type: "text", hint: "Contoh: AKG → IZN/AKG/2026/000001" },
       { key: "company_timezone", label: "Timezone Perusahaan", type: "text" },
       { key: "export_async_row_threshold", label: "Batas Baris Export Async", type: "number" },
       { key: "liveness_second_opinion_rate", label: "Rasio Second Opinion Liveness", type: "number" },

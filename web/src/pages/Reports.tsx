@@ -4,9 +4,9 @@ import { api, errMsg } from "../lib/api";
 import { useToast } from "../lib/router";
 import { can, useAuth } from "../lib/auth";
 import {
-  Card, EmptyState, Field, PageHeader, Pagination, Spinner, Tabs,
+  Badge, Card, EmptyState, Field, PageHeader, Pagination, Spinner, Tabs,
 } from "../components/ui";
-import { downloadBlob, monthLocal, todayLocal } from "../lib/format";
+import { downloadBlob, fmtDate, monthLocal, todayLocal } from "../lib/format";
 
 type Column = { header: string; key: string; width?: number; align?: "left" | "right" | "center" };
 type ReportMeta = { key: string; title: string; subtitle: string; meta: string[]; columns: Column[]; filename: string };
@@ -36,9 +36,14 @@ export function ReportsPage() {
 
   const [tab, setTab] = useState("daily");
   const [date, setDate] = useState(todayLocal());
+  const [dateTo, setDateTo] = useState(todayLocal());
   const [month, setMonth] = useState(monthLocal());
   const [from, setFrom] = useState(daysAgo(30));
   const [to, setTo] = useState(todayLocal());
+  const [payrollMonth, setPayrollMonth] = useState(monthLocal());
+  const [payrollReason, setPayrollReason] = useState("");
+  const [payrollLock, setPayrollLock] = useState<any>(null);
+  const [lockBusy, setLockBusy] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
   const [locationId, setLocationId] = useState("");
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -62,11 +67,11 @@ export function ReportsPage() {
     const p = new URLSearchParams();
     if (departmentId) p.set("department_id", departmentId);
     if (locationId) p.set("location_id", locationId);
-    if (tab === "daily") p.set("date", date);
+    if (tab === "daily") { p.set("from", date); p.set("to", dateTo); }
     else if (tab === "monthly") p.set("month", month);
     else { p.set("from", from); p.set("to", to); }
     return p;
-  }, [tab, date, month, from, to, departmentId, locationId]);
+  }, [tab, date, dateTo, month, from, to, departmentId, locationId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -87,6 +92,35 @@ export function ReportsPage() {
   }, [tab, page, limit, buildParams]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (tab !== "payroll") return;
+    api<any>(`/api/payroll/locks/${payrollMonth}`).then(setPayrollLock).catch(() => setPayrollLock(null));
+  }, [tab, payrollMonth]);
+
+  const lockPayroll = async () => {
+    if (payrollReason.trim().length < 5) { toast("Alasan minimal 5 karakter.", "error"); return; }
+    setLockBusy(true);
+    try {
+      const data = await api<any>("/api/payroll/locks", { body: { month: payrollMonth, reason: payrollReason.trim() } });
+      setPayrollLock(data);
+      setPayrollReason("");
+      toast(`Periode ${payrollMonth} dikunci.`, "success");
+    } catch (err) { toast(errMsg(err), "error"); }
+    finally { setLockBusy(false); }
+  };
+
+  const unlockPayroll = async () => {
+    if (payrollReason.trim().length < 5) { toast("Alasan buka kunci minimal 5 karakter.", "error"); return; }
+    setLockBusy(true);
+    try {
+      const data = await api<any>(`/api/payroll/locks/${payrollMonth}/unlock`, { method: "POST", body: { reason: payrollReason.trim() } });
+      setPayrollLock(data);
+      setPayrollReason("");
+      toast(`Kunci periode ${payrollMonth} dibuka.`, "success");
+    } catch (err) { toast(errMsg(err), "error"); }
+    finally { setLockBusy(false); }
+  };
 
   const switchTab = (k: string) => {
     setTab(k);
@@ -149,7 +183,10 @@ export function ReportsPage() {
       <Card className="card-pad mb-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {tab === "daily" && (
-            <Field label="Tanggal"><input className="input" type="date" value={date} onChange={(e) => { setDate(e.target.value); setPage(1); }} /></Field>
+            <>
+              <Field label="Dari Tanggal"><input className="input" type="date" value={date} onChange={(e) => { setDate(e.target.value); setPage(1); }} /></Field>
+              <Field label="Sampai Tanggal"><input className="input" type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} /></Field>
+            </>
           )}
           {tab === "monthly" && (
             <Field label="Bulan"><input className="input" type="month" value={month} onChange={(e) => { setMonth(e.target.value); setPage(1); }} /></Field>
@@ -174,6 +211,48 @@ export function ReportsPage() {
           </Field>
         </div>
       </Card>
+
+      {tab === "payroll" && isHrd && (
+        <Card className="card-pad mb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="font-semibold text-slate-900">Kunci Periode Payroll</h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Setelah dikunci, absensi/override/izin pada periode ini tidak dapat diubah. Hanya Super Admin yang dapat membuka kunci.
+              </p>
+            </div>
+            <Badge className={payrollLock?.locked ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}>
+              {payrollLock?.locked ? `Terkunci: ${payrollMonth}` : `Terbuka: ${payrollMonth}`}
+            </Badge>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <Field label="Periode (bulan)">
+              <input className="input !w-auto" type="month" value={payrollMonth} onChange={(e) => { setPayrollMonth(e.target.value); setPayrollReason(""); }} />
+            </Field>
+            <Field label={payrollLock?.locked ? "Alasan buka kunci" : "Alasan kunci"}>
+              <input className="input" value={payrollReason} onChange={(e) => setPayrollReason(e.target.value)} placeholder="mis. tutup buku gaji bulan ini" />
+            </Field>
+            {!payrollLock?.locked ? (
+              <button className="btn-primary !py-2 !text-xs" disabled={lockBusy} onClick={lockPayroll}>
+                {lockBusy ? "Memproses..." : "Kunci Periode"}
+              </button>
+            ) : user?.role === "superadmin" ? (
+              <button className="btn-danger !py-2 !text-xs" disabled={lockBusy} onClick={unlockPayroll}>
+                {lockBusy ? "Memproses..." : "Buka Kunci"}
+              </button>
+            ) : (
+              <span className="pb-2 text-xs text-slate-500">Buka kunci oleh Super Admin.</span>
+            )}
+          </div>
+
+          {payrollLock?.locked && (
+            <p className="mt-2 text-xs text-slate-500">
+              Dikunci {payrollLock.locked_at ? fmtDate(payrollLock.locked_at) : "-"} · Alasan: {payrollLock.reason ?? "-"}
+            </p>
+          )}
+        </Card>
+      )}
 
       {error && <div className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
 

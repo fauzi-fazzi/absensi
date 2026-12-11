@@ -1,6 +1,6 @@
 /**
  * Enrollment wajah terpandu: consent -> 5 pose berkualitas + liveness -> submit (FR-ENR).
- * Mendukung mode mandiri (self=1) dan asistensi HRD (?employee=ID).
+ * Mendukung mode mandiri (self=1) dan pengelolaan oleh Super Admin (?employee=ID).
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { api, errMsg } from "../lib/api";
@@ -34,9 +34,11 @@ export function EnrollmentPage() {
   const { user } = useAuth();
   const { query } = useRoute();
   const { toast } = useToast();
-  const isSelf = query.get("self") === "1" || !user || user.role === "employee";
-  const paramId = Number(query.get("employee")) || null;
-  const targetId = paramId ?? user?.employee_id ?? null;
+  const isSuper = user?.role === "superadmin";
+  // Hanya Super Admin yang boleh memilih karyawan lain; peran lain self-enrollment.
+  const isSelf = !isSuper || query.get("self") === "1" || !user;
+  const paramId = isSuper ? Number(query.get("employee")) || null : null;
+  const targetId = isSelf ? user?.employee_id ?? null : paramId;
 
   const [step, setStep] = useState<Step>("loading");
   const [doc, setDoc] = useState<any>(null);
@@ -82,8 +84,9 @@ export function EnrollmentPage() {
       else if (!s.consent) setStep("consent");
       else setStep("capture");
       setMsg(POSES[0].hint);
-    } catch (e) {
-      setError(errMsg(e));
+    } catch (e: any) {
+      // 401 bukan berarti wajah belum terdaftar — sesi perlu dimuat ulang.
+      setError(e?.status === 401 ? "Sesi Anda berakhir. Silakan masuk kembali." : errMsg(e));
       setStep("error");
     }
   }, [targetId, isSelf, user?.employee_id]);
@@ -361,7 +364,7 @@ export function EnrollmentPage() {
               <li>• {profilePhoto && photoConsent ? "1 foto profil (dengan consent)" : "Tanpa foto mentah"}</li>
             </ul>
             <div className="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
-              Sistem akan memeriksa duplikasi terhadap seluruh database. Jika wajah terindikasi mirip dengan karyawan lain, enrollment ditahan untuk review HRD.
+              Sistem akan memeriksa duplikasi terhadap seluruh database. Jika wajah terindikasi mirip dengan karyawan lain, enrollment ditahan untuk review Super Admin.
             </div>
           </Card>
         </div>
@@ -379,8 +382,10 @@ export function EnrollmentPage() {
               Kandidat mirip: <b>{result.candidate?.name}</b> (skor {Math.round((result.candidate?.score ?? 0) * 100)}%)
             </div>
             <div className="mt-4 flex justify-center gap-2">
-              <a className="btn-secondary" href="#/employees">Kembali ke Karyawan</a>
-              <a className="btn-primary" href="#/enrollment-review">Buka Review HRD</a>
+              <a className="btn-secondary" href={isSuper ? "#/employees" : "#/"}>
+                {isSuper ? "Kembali ke Karyawan" : "Kembali ke Beranda"}
+              </a>
+              {isSuper && <a className="btn-primary" href="#/enrollment-review">Review Duplikat (Super Admin)</a>}
             </div>
           </div>
         </Card>
@@ -399,7 +404,7 @@ export function EnrollmentPage() {
               <Badge className="bg-emerald-100 text-emerald-700">Kualitas {result.quality_score}/100</Badge>
             </div>
             <div className="mt-5 flex justify-center gap-2">
-              <a className="btn-primary" href="#/employees">Kembali</a>
+              <a className="btn-primary" href={isSelf ? "#/" : "#/employees"}>{isSelf ? "Ke Beranda" : "Kembali ke Karyawan"}</a>
               {isSelf && <a className="btn-secondary" href="#/attend">Absen Sekarang</a>}
             </div>
           </div>
@@ -423,7 +428,7 @@ function beep() {
   } catch { /* */ }
 }
 
-function EmployeePicker() {
+export function EmployeePicker() {
   const [items, setItems] = useState<any[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -434,9 +439,27 @@ function EmployeePicker() {
   const filtered = items.filter((e) => !search || e.name.toLowerCase().includes(search.toLowerCase()) || e.nip.includes(search));
   return (
     <div>
-      <PageHeader title="Enrollment Wajah" subtitle="Pilih karyawan yang akan didaftarkan wajahnya (asistensi HRD)" />
+      <PageHeader title="Enrollment Wajah" subtitle="Khusus Super Admin: pilih karyawan yang akan didaftarkan wajahnya" />
+
+      <Card className="card-pad mb-4 border-l-4 !border-l-brand-500">
+        <div className="text-sm font-semibold text-slate-800">Apa itu Enrollment?</div>
+        <p className="mt-1 text-sm text-slate-600">
+          Enrollment adalah <b>pendaftaran wajah</b> karyawan ke sistem. Tanpa enrollment, karyawan
+          tidak bisa melakukan absensi scan wajah. Sistem mengambil 5 pose wajah dan menyimpannya
+          sebagai <b>template terenkripsi</b> (bukan foto biasa), sehingga tidak bisa disalahgunakan.
+        </p>
+        <ul className="mt-2 space-y-1 text-xs text-slate-500">
+          <li>• <b>Enrollment live</b> — karyawan menghadap kamera langsung, dipandu 5 pose.</li>
+          <li>• <b>Enrollment video cepat</b> — unggah rekaman pendek untuk mendaftarkan wajah lebih cepat.</li>
+          <li>• Jika wajah mirip dengan karyawan lain, pendaftaran <b>ditahan</b> dan hanya bisa disetujui Super Admin (Review Duplikat).</li>
+        </ul>
+      </Card>
+
       <Card className="card-pad">
-        <input className="input max-w-md" placeholder="Cari nama atau NIP..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <input className="input max-w-md" placeholder="Cari nama atau NIP..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <a className="btn-secondary" href="#/enrollment?self=1">Daftarkan wajah saya sendiri</a>
+        </div>
         <div className="mt-4 max-h-[60vh] divide-y divide-slate-100 overflow-y-auto">
           {loading && <Spinner />}
           {filtered.map((e) => (
@@ -445,9 +468,10 @@ function EmployeePicker() {
                 <div className="text-sm font-medium text-slate-800">{e.name}</div>
                 <div className="text-xs text-slate-500">{e.nip} · {e.department_name ?? "-"} · {e.enrollment_status === "enrolled" ? "Sudah terdaftar" : e.enrollment_status === "pending_review" ? "Menunggu review" : "Belum terdaftar"}</div>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <a className="btn-secondary" href={`#/employees/${e.id}`}>Detail</a>
-                <a className="btn-primary" href={`#/enrollment?employee=${e.id}`}>Enrollment</a>
+                <a className="btn-primary" href={`#/enrollment?employee=${e.id}`}>Enrollment live</a>
+                <a className="btn-secondary" href={`#/enrollment-batch?employee=${e.id}`}>Enrollment video cepat</a>
               </div>
             </div>
           ))}

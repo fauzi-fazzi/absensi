@@ -7,6 +7,7 @@ import {
   Badge, Card, ConfirmButton, EmptyState, Field, Modal, PageHeader, Spinner,
 } from "../components/ui";
 import { fmtDateTime } from "../lib/format";
+import { getPosition } from "../lib/geo";
 
 type Location = {
   id: number; code: string; name: string; address: string | null; lat: number; lng: number;
@@ -32,6 +33,7 @@ export function LocationsPage() {
 
   const [items, setItems] = useState<Location[]>([]);
   const [assignments, setAssignments] = useState<FieldAssignment[]>([]);
+  const [fieldRequests, setFieldRequests] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -44,12 +46,14 @@ export function LocationsPage() {
     setLoading(true);
     setError("");
     try {
-      const [locs, fields] = await Promise.all([
+      const [locs, fields, reqs] = await Promise.all([
         api<{ items: Location[] }>("/api/locations"),
         api<{ items: FieldAssignment[] }>("/api/field-assignments"),
+        api<{ items: any[] }>("/api/field-assignment-requests?status=pending").catch(() => ({ items: [] as any[] })),
       ]);
       setItems(locs.items);
       setAssignments(fields.items);
+      setFieldRequests(reqs.items);
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -58,6 +62,24 @@ export function LocationsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const decideFieldRequest = async (id: number, decision: "approve" | "reject") => {
+    try {
+      await api(`/api/field-assignment-requests/${id}/decide`, { body: { decision } });
+      toast(decision === "approve" ? "Pengajuan tugas luar disetujui." : "Pengajuan tugas luar ditolak.", decision === "approve" ? "success" : "info");
+      load();
+    } catch (e) { toast(errMsg(e), "error"); }
+  };
+
+  const syncOffice = async () => {
+    try {
+      const pos = await getPosition();
+      if (!window.confirm(`Gunakan lokasi Anda saat ini (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}, akurasi ±${Math.round(pos.accuracy)} m) sebagai lokasi kantor?`)) return;
+      const res = await api<any>("/api/locations/sync", { body: { lat: pos.lat, lng: pos.lng, radius_m: 300, code: "TLG" } });
+      toast(`Lokasi kantor disinkronkan: ${res.name} (${res.assigned} karyawan ditugaskan).`, "success");
+      load();
+    } catch (e) { toast(errMsg(e), "error"); }
+  };
 
   const toggleActive = async (loc: Location) => {
     try {
@@ -90,7 +112,12 @@ export function LocationsPage() {
       <PageHeader
         title="Lokasi Kerja"
         subtitle="Kelola lokasi, geofence, dan penugasan tugas luar."
-        actions={isHrd ? <button className="btn-primary" onClick={() => { setEditing(null); setShowForm(true); }}>+ Lokasi Baru</button> : undefined}
+        actions={isHrd ? (
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-secondary" onClick={syncOffice}>Sinkronkan Lokasi Sekarang</button>
+            <button className="btn-primary" onClick={() => { setEditing(null); setShowForm(true); }}>+ Lokasi Baru</button>
+          </div>
+        ) : undefined}
       />
 
       {error && <div className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
@@ -154,6 +181,49 @@ export function LocationsPage() {
           )}
         </div>
       </Card>
+
+      {fieldRequests.length > 0 && (
+        <Card className="mb-4 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <div className="font-semibold text-slate-800">Pengajuan Tugas Luar Menunggu Persetujuan</div>
+            <span className="badge bg-amber-100 text-amber-700">{fieldRequests.length}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[860px]">
+              <thead className="border-b border-slate-100 bg-slate-50/60">
+                <tr>
+                  <th className="th">Karyawan</th>
+                  <th className="th">Label</th>
+                  <th className="th">Periode</th>
+                  <th className="th">Radius</th>
+                  <th className="th">Alasan</th>
+                  <th className="th text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {fieldRequests.map((r) => (
+                  <tr key={r.id}>
+                    <td className="td">
+                      <div className="font-medium">{r.employee_name}</div>
+                      <div className="font-mono text-xs text-slate-400">{r.nip}</div>
+                    </td>
+                    <td className="td">{r.label ?? "Tugas Luar"}</td>
+                    <td className="td whitespace-nowrap text-xs">{fmtDateTime(r.start_at)} – {fmtDateTime(r.end_at)}</td>
+                    <td className="td">{r.radius_m} m</td>
+                    <td className="td max-w-[260px] text-xs text-slate-600">{r.reason}</td>
+                    <td className="td text-right whitespace-nowrap">
+                      <div className="flex justify-end gap-1.5">
+                        <ConfirmButton className="btn-secondary !px-2.5 !py-1 text-xs" message="setujui pengajuan tugas luar ini?" onConfirm={() => decideFieldRequest(r.id, "approve")}>Setujui</ConfirmButton>
+                        <ConfirmButton className="btn-danger !px-2.5 !py-1 text-xs" message="tolak pengajuan tugas luar ini?" onConfirm={() => decideFieldRequest(r.id, "reject")}>Tolak</ConfirmButton>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       <div className="mb-3 mt-6 flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -356,6 +426,17 @@ function ManageEmployees({ location, onClose, onSaved }: { location: Location; o
         Centang karyawan yang ditugaskan ke <span className="font-medium text-slate-700">{location.name}</span>. Menyimpan akan mengganti daftar saat ini.
       </p>
       <input className="input" placeholder="Cari karyawan..." value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs"
+          onClick={() => setSelected((s) => [...new Set([...s, ...filtered.map((e) => e.id)])])}>
+          Pilih semua hasil
+        </button>
+        <button type="button" className="btn-secondary !px-2.5 !py-1 text-xs"
+          onClick={() => setSelected((s) => s.filter((id) => !filtered.some((e) => e.id === id)))}>
+          Kosongkan hasil
+        </button>
+        <span className="text-slate-400">{filtered.length} karyawan ditampilkan</span>
+      </div>
       <div className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">
         {loading ? (
           <Spinner label="Memuat karyawan..." />

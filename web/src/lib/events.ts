@@ -1,11 +1,12 @@
 /** Hook SSE untuk pembaruan real-time (FR-DSH-01). */
 import { useEffect, useRef } from "react";
-import { authStore } from "./api";
+import { authStore, refreshAccessToken } from "./api";
 
-export function useEvents(handler: (event: string, data: any) => void, deps: any[] = []) {
+export function useEvents(handler: (event: string, data: any) => void, deps: any[] = [], enabled = true) {
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     let closed = false;
     (async () => {
@@ -15,6 +16,16 @@ export function useEvents(handler: (event: string, data: any) => void, deps: any
             headers: authStore.access ? { authorization: `Bearer ${authStore.access}` } : {},
             signal: controller.signal,
           });
+          if (res.status === 401) {
+            const ok = await refreshAccessToken();
+            if (ok) continue; // ulang dengan access token baru
+            // Refresh gagal karena jaringan: token masih ada, coba lagi nanti.
+            if (authStore.refresh) {
+              await new Promise((r) => setTimeout(r, 5000));
+              continue;
+            }
+            break; // sesi dibersihkan AuthProvider
+          }
           if (!res.ok || !res.body) throw new Error(`SSE ${res.status}`);
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
@@ -41,5 +52,5 @@ export function useEvents(handler: (event: string, data: any) => void, deps: any
     })();
     return () => { closed = true; controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, enabled]);
 }

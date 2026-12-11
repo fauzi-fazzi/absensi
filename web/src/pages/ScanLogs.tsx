@@ -8,6 +8,7 @@ type ScanAttempt = {
   id: number; employee_id: number | null; employee_name: string | null; device_name: string | null;
   location_name: string | null; result: string; fail_reason: string | null;
   match_score: number | null; liveness_score: number | null; event_time: string;
+  lat: number | null; lng: number | null; gps_accuracy: number | null;
 };
 type Device = { id: number; name: string };
 type Summary = { total: number; rejected: number; gray: number };
@@ -15,7 +16,9 @@ type Summary = { total: number; rejected: number; gray: number };
 export const FAIL_REASON_LABEL: Record<string, string> = {
   unknown_face: "Wajah tidak dikenal",
   liveness_failed: "Liveness gagal",
+  liveness_active_incomplete: "Liveness aktif tidak lengkap",
   face_mismatch: "Wajah tidak cocok",
+  other_employee_face: "Wajah milik karyawan lain",
   geofence: "Di luar geofence",
   duplicate: "Absen ganda",
   no_face: "Wajah tidak terdeteksi",
@@ -24,6 +27,7 @@ export const FAIL_REASON_LABEL: Record<string, string> = {
   inactive_employee: "Karyawan tidak aktif",
   not_enrolled: "Belum terdaftar",
   clock_ahead: "Jam perangkat menyimpang",
+  clock_drift: "Jam perangkat menyimpang",
   offline_sync: "Sinkron offline",
   missing_embedding: "Data wajah tidak terkirim",
   gray_zone: "Zona abu-abu",
@@ -151,6 +155,7 @@ export function ScanLogsPage() {
                   <th className="th">Match</th>
                   <th className="th">Liveness</th>
                   <th className="th">Lokasi</th>
+                  <th className="th">Posisi Scan</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -168,6 +173,15 @@ export function ScanLogsPage() {
                       <td className="td"><ScorePill value={a.match_score} /></td>
                       <td className="td"><ScorePill value={a.liveness_score} /></td>
                       <td className="td text-xs text-slate-500">{a.location_name ?? "-"}</td>
+                      <td className="td text-xs">
+                        {a.lat != null && a.lng != null ? (
+                          <a className="link" target="_blank" rel="noopener noreferrer"
+                            href={`https://www.openstreetmap.org/?mlat=${a.lat}&mlon=${a.lng}#map=17/${a.lat}/${a.lng}`}>
+                            Peta
+                            {a.gps_accuracy != null ? ` (±${Math.round(a.gps_accuracy)} m)` : ""}
+                          </a>
+                        ) : "-"}
+                      </td>
                     </tr>
                   );
                 })}

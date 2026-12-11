@@ -1,6 +1,7 @@
 /** Konteks autentikasi & sesi pengguna. */
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { api, authStore, type User } from "./api";
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from "react";
+import { api, authStore, onUnauthorized, type User } from "./api";
+import { useToast } from "./router";
 
 type AuthCtx = {
   user: User | null;
@@ -20,6 +21,16 @@ const Ctx = createContext<AuthCtx>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const { toast } = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+
+  // Refresh token gagal → hapus state user (UI tidak lagi "setengah login").
+  useEffect(() => onUnauthorized(() => {
+    setUser(null);
+    setLoading(false);
+    toastRef.current("Sesi Anda berakhir. Silakan masuk kembali.", "warning");
+  }), []);
 
   const reload = useCallback(async () => {
     if (!authStore.access) { setUser(null); setLoading(false); return; }
@@ -37,10 +48,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { reload(); }, [reload]);
 
   const login = useCallback(async (email: string, password: string, mfa?: string) => {
-    const data = await api<{ access_token: string; refresh_token: string; user: User }>("/api/auth/login", {
+    const data = await api<{ access_token: string; refresh_token: string; user: User; mfa_setup_required?: boolean }>("/api/auth/login", {
       body: { email, password, mfa_code: mfa },
     });
     authStore.set(data.access_token, data.refresh_token);
+    authStore.setMfaPending(!!data.mfa_setup_required);
     setUser(data.user);
     return data.user;
   }, []);
@@ -56,8 +68,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
 export const useAuth = () => useContext(Ctx);
 
-export function can(user: User | null, min: "employee" | "manager" | "hrd" | "superadmin"): boolean {
+export function can(user: User | null, min: "employee" | "security" | "manager" | "hrd" | "superadmin"): boolean {
   if (!user) return false;
-  const rank = { employee: 1, manager: 2, hrd: 3, superadmin: 4 };
+  const rank = { employee: 1, security: 1, manager: 2, hrd: 3, superadmin: 4 };
   return rank[user.role] >= rank[min];
+}
+
+const LOCKED_SUPERADMIN = ["permissions", "users", "settings"];
+
+/** Cek izin dinamis yang diatur Super Admin pada matriks hak akses. */
+export function canPerm(user: User | null, key?: string): boolean {
+  if (!user) return false;
+  if (!key) return true;
+  if (user.role === "superadmin" && LOCKED_SUPERADMIN.includes(key)) return true;
+  return user.permissions?.includes(key) ?? false;
 }

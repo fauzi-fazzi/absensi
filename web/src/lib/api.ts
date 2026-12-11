@@ -1,38 +1,68 @@
 /** API client dengan auto-refresh token & tipe respons. */
+import { downloadBlob } from "./format";
 export type ApiError = { status: number; message: string; code?: string; extra?: any };
 
 const ACCESS_KEY = "fa_access_token";
 const REFRESH_KEY = "fa_refresh_token";
+const MFA_KEY = "fa_mfa_pending";
+
+let sessionInvalid = false;
+const unauthorizedListeners = new Set<() => void>();
+
+/** Dipanggil sekali khi refresh token tidak valid; AuthProvider akan mengarahkan ke login. */
+function notifyUnauthorized() {
+  if (sessionInvalid) return;
+  sessionInvalid = true;
+  authStore.clear();
+  for (const listener of [...unauthorizedListeners]) {
+    try { listener(); } catch { /* abaikan listener yang error */ }
+  }
+}
+
+/** Berlangganan kegagalan sesi. Mengembalikan fungsi unsubscribe. */
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => { unauthorizedListeners.delete(listener); };
+}
 
 export const authStore = {
   get access() { return localStorage.getItem(ACCESS_KEY); },
   get refresh() { return localStorage.getItem(REFRESH_KEY); },
+  get mfaPending() { return localStorage.getItem(MFA_KEY) === "1"; },
+  setMfaPending(v: boolean) {
+    if (v) localStorage.setItem(MFA_KEY, "1");
+    else localStorage.removeItem(MFA_KEY);
+  },
   set(access: string, refresh: string) {
+    sessionInvalid = false;
     localStorage.setItem(ACCESS_KEY, access);
     localStorage.setItem(REFRESH_KEY, refresh);
   },
   clear() {
     localStorage.removeItem(ACCESS_KEY);
     localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(MFA_KEY);
   },
 };
 
 let refreshPromise: Promise<boolean> | null = null;
 
-async function doRefresh(): Promise<boolean> {
+/** Refresh access token. Dipakai api() dan SSE. */
+export async function refreshAccessToken(): Promise<boolean> {
   const refresh = authStore.refresh;
-  if (!refresh) return false;
+  if (!refresh) { notifyUnauthorized(); return false; }
   try {
     const res = await fetch("/api/auth/refresh", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ refresh_token: refresh }),
     });
-    if (!res.ok) { authStore.clear(); return false; }
+    if (!res.ok) { notifyUnauthorized(); return false; }
     const data = await res.json();
     authStore.set(data.access_token, data.refresh_token);
     return true;
   } catch {
+    // Gagal jaringan: jangan hapus sesi, pemanggil bisa mencoba lagi.
     return false;
   }
 }
@@ -52,13 +82,20 @@ export async function api<T = any>(
     body: opts.body instanceof FormData ? opts.body : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
 
+  const hadAccess = !!authStore.access;
+  // Jangan refresh pada alur login/refresh/logout itu sendiri.
+  const skipRefresh = /^\/api\/auth\/(login|refresh|logout)(\?|$)/.test(path);
   let res = await exec();
-  if (res.status === 401 && !opts.deviceToken && authStore.refresh && !path.includes("/auth/")) {
-    refreshPromise ??= doRefresh().finally(() => { refreshPromise = null; });
-    const ok = await refreshPromise;
+  if (res.status === 401 && !opts.deviceToken && !skipRefresh) {
+    const ok = authStore.refresh
+      ? await (refreshPromise ??= refreshAccessToken().finally(() => { refreshPromise = null; }))
+      : false;
     if (ok) {
       headers["authorization"] = `Bearer ${authStore.access}`;
       res = await exec();
+    } else if (hadAccess && !authStore.refresh) {
+      // Token hilang/refresh ditolak: beri tahu AuthProvider sekali.
+      notifyUnauthorized();
     }
   }
   if (opts.raw) {
@@ -91,9 +128,10 @@ export function errMsg(e: unknown): string {
 /* ------------------------------- Tipe data ------------------------------- */
 
 export type User = {
-  id: number; email: string; role: "employee" | "manager" | "hrd" | "superadmin";
-  employee_id: number | null; employee_name: string | null; nip: string | null;
+  id: number; email: string; role: "employee" | "security" | "manager" | "hrd" | "superadmin";
+  employee_id: number | null; employee_name: string | null; nip: string | null; position?: string | null;
   photo_url: string | null; enrollment_status: string | null; department_id: number | null; mfa_enabled: boolean;
+  permissions?: string[];
 };
 
 export type Employee = {
@@ -111,6 +149,7 @@ export type AttendanceLog = {
   late_minutes: number; early_leave_minutes: number; overtime_minutes: number; work_minutes: number | null;
   lat: number | null; lng: number | null; gps_accuracy: number | null;
   location_name: string | null; device_name: string | null; notes: string | null; override_reason?: string | null;
+  evidence_url?: string | null;
 };
 
 export type DailyRow = {
@@ -122,9 +161,11 @@ export type DailyRow = {
 
 export type LeaveRequest = {
   id: number; employee_id: number; employee_name: string; nip: string; department_name?: string | null;
-  type: "izin" | "cuti" | "sakit" | "koreksi"; type_label: string; start_date: string; end_date: string;
-  days: number; duration_label: string; reason: string; status: "pending_l1" | "pending_hrd" | "approved" | "rejected" | "cancelled";
+  type: "izin" | "tidak_berangkat" | "cuti" | "sakit" | "koreksi"; type_label: string; start_date: string; end_date: string;
+  days: number; duration_label: string; reason: string;
+  status: "pending_l1" | "pending_security" | "pending_hrd" | "approved" | "rejected" | "cancelled";
   current_level: number; created_at: string; decided_at: string | null; attachment_url: string | null;
+  half_day?: number; half_day_period?: string | null; permit_code?: string | null; permit_token?: string | null;
   photo_url?: string | null;
 };
 
@@ -153,5 +194,11 @@ export const STATUS_COLOR: Record<string, string> = {
 };
 
 export const ROLE_LABEL: Record<string, string> = {
-  employee: "Karyawan", manager: "Manager", hrd: "HRD/Admin", superadmin: "Super Admin",
+  employee: "Karyawan", security: "Security / Gate", manager: "Manager", hrd: "HRD/Admin", superadmin: "Super Admin",
 };
+
+/** Unduh berkas ber-otorisasi (PDF surat, export, dsb.) sebagai blob. */
+export async function downloadApiFile(path: string, filename: string): Promise<void> {
+  const res = await api<Response>(path, { raw: true });
+  downloadBlob(await res.blob(), filename);
+}

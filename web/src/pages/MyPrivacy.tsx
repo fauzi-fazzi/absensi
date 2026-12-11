@@ -25,13 +25,16 @@ export function MyPrivacyPage() {
 
   const load = () => {
     setLoading(true);
-    Promise.all([
+    Promise.allSettled([
       api<any>("/api/me/profile"),
       api<any>("/api/enrollment/consent-document"),
       api<any>("/api/privacy/requests"),
-    ]).then(([p, d, r]) => { setProfile(p); setDoc(d.document); setRequests(r.items); })
-      .catch((e) => toast(errMsg(e), "error"))
-      .finally(() => setLoading(false));
+    ]).then(([p, d, r]) => {
+      if (p.status === "fulfilled") setProfile(p.value);
+      if (d.status === "fulfilled") setDoc(d.value.document);
+      if (r.status === "fulfilled") setRequests(r.value.items);
+      if (p.status === "rejected") toast(errMsg(p.reason), "error");
+    }).finally(() => setLoading(false));
   };
   useEffect(load, []);
 

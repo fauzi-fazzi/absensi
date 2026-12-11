@@ -48,7 +48,7 @@ export function ExportsPage() {
     setDownloading(job.id);
     try {
       const res = await api<Response>(`/api/exports/${job.id}/download`, { raw: true });
-      const name = job.download_url?.split("/").pop() ?? `export-${job.id}.${job.format}`;
+      const name = (job.download_url?.split("/").pop() ?? `export-${job.id}.${job.format}`).split("?")[0];
       downloadBlob(await res.blob(), name);
       toast("File berhasil diunduh.", "success");
     } catch (e) {

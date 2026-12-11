@@ -1,14 +1,17 @@
 /** Panel anomali absensi: perlu review, scan gagal, override, pelanggar berulang (FR-DSH-09). */
 import { useCallback, useEffect, useState } from "react";
-import { api, errMsg, type AttendanceLog } from "../lib/api";
-import { Link } from "../lib/router";
-import { Badge, Card, EmptyState, Field, PageHeader, ScorePill, SourceBadge, Spinner, StatCard, StatusBadge } from "../components/ui";
+import { api, errMsg } from "../lib/api";
+import type { AttendanceLog } from "../lib/api";
+import { Link, useToast } from "../lib/router";
+import { Badge, Card, ConfirmButton, EmptyState, Field, PageHeader, ScorePill, SourceBadge, Spinner, StatCard, StatusBadge } from "../components/ui";
 import { fmtDateTime, todayLocal } from "../lib/format";
 
 const REASON_LABEL: Record<string, string> = {
   unknown_face: "Wajah tidak dikenal",
   liveness_failed: "Liveness gagal",
+  liveness_active_incomplete: "Liveness aktif tidak lengkap",
   face_mismatch: "Wajah tidak cocok",
+  other_employee_face: "Wajah milik karyawan lain",
   geofence: "Di luar geofence",
   duplicate: "Absen ganda",
   no_face: "Wajah tidak terdeteksi",
@@ -17,6 +20,7 @@ const REASON_LABEL: Record<string, string> = {
   inactive_employee: "Karyawan tidak aktif",
   not_enrolled: "Belum terdaftar",
   clock_ahead: "Jam perangkat menyimpang",
+  clock_drift: "Jam perangkat menyimpang",
   offline_sync: "Sinkron offline",
   missing_embedding: "Data wajah tidak terkirim",
   gray_zone: "Zona abu-abu",
@@ -38,6 +42,7 @@ function daysAgo(n: number): string {
 }
 
 export function AnomaliesPage() {
+  const { toast } = useToast();
   const [from, setFrom] = useState(daysAgo(7));
   const [to, setTo] = useState(todayLocal());
   const [data, setData] = useState<AnomalyResponse | null>(null);
@@ -57,6 +62,22 @@ export function AnomaliesPage() {
   }, [from, to]);
 
   useEffect(() => { load(); }, [load]);
+
+  const unlock = async (employeeId: number, name: string) => {
+    try {
+      const res = await api<{ reset: number }>("/api/admin/unlock-scan", { body: { employee_id: employeeId } });
+      toast(`Kunci ${name} dibuka (${res.reset} percobaan direset).`, "success");
+      load();
+    } catch (e) { toast(errMsg(e), "error"); }
+  };
+
+  const review = async (id: number, decision: "approve" | "reject") => {
+    try {
+      await api("/api/attendance/review", { body: { id, decision } });
+      toast(decision === "approve" ? "Absensi disetujui dan status diperbarui." : "Absensi ditolak.", decision === "approve" ? "success" : "info");
+      load();
+    } catch (e) { toast(errMsg(e), "error"); }
+  };
 
   const failedTotal = (data?.failed_scans ?? []).reduce((a, r) => a + Number(r.count ?? 0), 0);
 
@@ -93,7 +114,7 @@ export function AnomaliesPage() {
             <div className="border-b border-slate-100 px-4 py-3 font-semibold text-slate-800">Absensi Perlu Review</div>
             <div className="overflow-x-auto">
               {data && data.pending_review.length > 0 ? (
-                <table className="w-full min-w-[820px]">
+                <table className="w-full min-w-[1020px]">
                   <thead className="border-b border-slate-100 bg-slate-50/60">
                     <tr>
                       <th className="th">Waktu</th>
@@ -101,8 +122,10 @@ export function AnomaliesPage() {
                       <th className="th">Tipe</th>
                       <th className="th">Status</th>
                       <th className="th">Sumber</th>
+                      <th className="th">Lokasi</th>
                       <th className="th">Catatan</th>
                       <th className="th">Skor</th>
+                      <th className="th text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -113,8 +136,30 @@ export function AnomaliesPage() {
                         <td className="td">{r.type === "in" ? "Masuk" : "Pulang"}</td>
                         <td className="td"><StatusBadge status={r.status} /></td>
                         <td className="td"><SourceBadge source={r.source} /></td>
+                        <td className="td text-xs">
+                          {r.lat != null && r.lng != null ? (
+                            <a className="link" target="_blank" rel="noopener noreferrer"
+                              href={`https://www.openstreetmap.org/?mlat=${r.lat}&mlon=${r.lng}#map=17/${r.lat}/${r.lng}`}>
+                              {Number(r.lat).toFixed(5)}, {Number(r.lng).toFixed(5)}
+                              {r.gps_accuracy != null ? ` (±${Math.round(r.gps_accuracy)} m)` : ""}
+                            </a>
+                          ) : (r.location_name ?? "-")}
+                        </td>
                         <td className="td max-w-[320px] truncate text-xs text-slate-500" title={r.notes ?? ""}>{r.notes ?? "-"}</td>
                         <td className="td"><ScorePill value={r.match_score} /></td>
+                        <td className="td text-right whitespace-nowrap">
+                          <div className="flex justify-end gap-1.5">
+                            {r.evidence_url && (
+                              <a className="btn-secondary !px-2.5 !py-1 text-xs" href={r.evidence_url} target="_blank" rel="noopener noreferrer">Bukti</a>
+                            )}
+                            {r.status === "pending_review" ? (
+                              <>
+                                <ConfirmButton className="btn-secondary !px-2.5 !py-1 text-xs" message="setujui absensi ini?" onConfirm={() => review(r.id, "approve")}>Setujui</ConfirmButton>
+                                <ConfirmButton className="btn-danger !px-2.5 !py-1 text-xs" message="tolak absensi ini? Status akan menjadi Alpa." onConfirm={() => review(r.id, "reject")}>Tolak</ConfirmButton>
+                              </>
+                            ) : <span className="text-xs text-slate-400">—</span>}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -163,6 +208,7 @@ export function AnomaliesPage() {
                       <tr>
                         <th className="th">Karyawan</th>
                         <th className="th text-right">Scan Gagal</th>
+                        <th className="th text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -170,6 +216,9 @@ export function AnomaliesPage() {
                         <tr key={r.employee_id}>
                           <td className="td"><Link to={`/employees/${r.employee_id}`} className="link">{r.employee_name}</Link></td>
                           <td className="td text-right"><Badge className="bg-red-100 text-red-700">{r.failed}x</Badge></td>
+                          <td className="td text-right">
+                            <button className="btn-secondary !py-1 !text-xs" onClick={() => unlock(r.employee_id, r.employee_name)}>Buka Kunci</button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>

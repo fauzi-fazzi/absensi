@@ -244,6 +244,10 @@ export function passiveLivenessScore(frames: LivenessFrame[], video: HTMLVideoEl
   if (frames.length < 4) return { score: 0.5, reasons: ["data_kurang"] };
   let score = 1;
 
+  // 0) Durasi sampling: foto diam yang diproses cepat (< 1,2 detik) dicurigai.
+  const spanMs = frames[frames.length - 1].time - frames[0].time;
+  if (spanMs < 1200) { score -= 0.3; reasons.push("durasi_sampling_pendek"); }
+
   // 1) Mikro-gerakan alami (bukan diam total seperti foto ditempel)
   let motion = 0;
   for (let i = 1; i < frames.length; i++) {
@@ -253,7 +257,7 @@ export function passiveLivenessScore(frames: LivenessFrame[], video: HTMLVideoEl
   }
   motion /= frames.length - 1;
   const motionNorm = motion / (frames[frames.length - 1].sample.box.width || 100);
-  if (motionNorm < 0.004) { score -= 0.25; reasons.push("micro_motion_rendah"); }
+  if (motionNorm < 0.006) { score -= 0.35; reasons.push("micro_motion_rendah"); }
   if (motionNorm > 0.12) { score -= 0.15; reasons.push("gerakan_berlebih"); }
 
   // 2) Variasi frame (foto statis di layar menghasilkan variasi sangat rendah pada tekstur)
@@ -281,6 +285,24 @@ export function eyeAspectRatio(sample: FaceSample): number {
   return (ear(36, 37, 38, 39, 40, 41) + ear(42, 43, 44, 45, 46, 47)) / 2;
 }
 
+/** Metrik mulut untuk liveness alternatif (senyum / buka mulut). */
+export function mouthMetrics(sample: FaceSample): { widthRatio: number; openRatio: number; cornerLift: number } {
+  const lm = sample.landmarkPositions;
+  const dist = (a: number, b: number) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+  const eyeL = avgPoint(lm, 36, 41), eyeR = avgPoint(lm, 42, 47);
+  const inter = Math.max(1, Math.hypot(eyeR.x - eyeL.x, eyeR.y - eyeL.y));
+  const width = Math.max(1, dist(48, 54));
+  const innerHeight = Math.max(dist(62, 66), dist(60, 64), dist(63, 65));
+  const mouthCenterY = (lm[51].y + lm[57].y) / 2;
+  const cornerY = (lm[48].y + lm[54].y) / 2;
+  return {
+    widthRatio: width / inter,
+    openRatio: innerHeight / width,
+    // Senyum mengangkat sudut mulut relatif terhadap tengah bibir.
+    cornerLift: (mouthCenterY - cornerY) / inter,
+  };
+}
+
 /**
  * Rasio yaw relatif terhadap tampilan yang di-mirror (video CSS scaleX(-1)).
  * Di frame mentah kamera, wajah yang menoleh ke kiri pengguna membuat hidung
@@ -293,6 +315,18 @@ export function yawRatio(sample: FaceSample): number {
   const nose = lm[30];
   const inter = Math.max(1, Math.hypot(eyeR.x - eyeL.x, eyeR.y - eyeL.y));
   return -((nose.x - (eyeL.x + eyeR.x) / 2) / inter);
+}
+
+/** Estimasi pose (yaw/pitch) ternormalisasi jarak antar-mata. */
+export function facePose(sample: FaceSample): { yaw: number; pitch: number } {
+  const lm = sample.landmarkPositions;
+  const eyeL = avgPoint(lm, 36, 41), eyeR = avgPoint(lm, 42, 47);
+  const nose = lm[30];
+  const inter = Math.max(1, Math.hypot(eyeR.x - eyeL.x, eyeR.y - eyeL.y));
+  return {
+    yaw: -((nose.x - (eyeL.x + eyeR.x) / 2) / inter),
+    pitch: (nose.y - (eyeL.y + eyeR.y) / 2) / inter,
+  };
 }
 
 /* ------------------------------ Active liveness ---------------------------- */

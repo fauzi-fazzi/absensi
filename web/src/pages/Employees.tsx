@@ -7,7 +7,7 @@ import {
   Avatar, Badge, Card, ConfirmButton, EmptyState, Field, Modal, PageHeader, Pagination, Spinner,
 } from "../components/ui";
 
-type Department = { id: number; code: string; name: string; employee_count?: number };
+type Department = { id: number; code: string; name: string; default_location_id?: number | null; default_location_name?: string | null; employee_count?: number };
 type LocationOption = { id: number; code: string; name: string; is_active?: boolean };
 
 const ENROLL_BADGE: Record<string, { label: string; cls: string }> = {
@@ -50,7 +50,21 @@ export function EmployeesPage() {
   const [managers, setManagers] = useState<Employee[]>([]);
 
   const [showForm, setShowForm] = useState(false);
+  const [showDivisions, setShowDivisions] = useState(false);
+  const [savingDept, setSavingDept] = useState<number | null>(null);
   const [account, setAccount] = useState<{ email: string; temp_password: string } | null>(null);
+
+  const saveDeptLocation = async (dept: Department, locationId: string) => {
+    setSavingDept(dept.id);
+    try {
+      await api(`/api/departments/${dept.id}`, { method: "PUT", body: { default_location_id: locationId ? Number(locationId) : null } });
+      setDepartments((prev) => prev.map((d) => d.id === dept.id
+        ? { ...d, default_location_id: locationId ? Number(locationId) : null, default_location_name: locations.find((l) => l.id === Number(locationId))?.name ?? null }
+        : d));
+      toast(`Lokasi default divisi ${dept.name} disimpan.`, "success");
+    } catch (e) { toast(errMsg(e), "error"); }
+    finally { setSavingDept(null); }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -108,7 +122,12 @@ export function EmployeesPage() {
       <PageHeader
         title="Karyawan"
         subtitle="Kelola data karyawan, status, dan pendaftaran wajah."
-        actions={isHrd ? <button className="btn-primary" onClick={() => setShowForm(true)}>+ Karyawan Baru</button> : undefined}
+        actions={isHrd ? (
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-secondary" onClick={() => setShowDivisions(true)}>Kelola Divisi</button>
+            <button className="btn-primary" onClick={() => setShowForm(true)}>+ Karyawan Baru</button>
+          </div>
+        ) : undefined}
       />
 
       <Card className="card-pad mb-4">
@@ -210,6 +229,36 @@ export function EmployeesPage() {
         </div>
       </Card>
 
+      <Modal open={showDivisions} onClose={() => setShowDivisions(false)} title="Divisi & Lokasi Kerja" wide>
+        <p className="text-sm text-slate-500">
+          Tetapkan lokasi kerja default tiap divisi. Karyawan baru pada divisi tersebut otomatis mendapat
+          lokasi ini sehingga <b>langsung bisa absen</b> tanpa harus dipilih satu per satu.
+        </p>
+        <div className="mt-4 space-y-2">
+          {departments.length === 0 && <div className="text-sm text-slate-400">Belum ada divisi.</div>}
+          {departments.map((d) => (
+            <div key={d.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 p-3">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-slate-800">{d.name}</div>
+                <div className="text-xs text-slate-400">{d.code} · {d.employee_count ?? 0} karyawan aktif</div>
+              </div>
+              <select
+                className="input !w-full sm:!w-64"
+                value={d.default_location_id ?? ""}
+                disabled={savingDept === d.id}
+                onChange={(e) => saveDeptLocation(d, e.target.value)}
+              >
+                <option value="">- Tanpa lokasi default -</option>
+                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 flex justify-end">
+          <button className="btn-primary" onClick={() => setShowDivisions(false)}>Selesai</button>
+        </div>
+      </Modal>
+
       <Modal open={showForm} onClose={() => setShowForm(false)} title="Karyawan Baru" wide>
         <EmployeeForm
           departments={departments}
@@ -259,13 +308,14 @@ function EmployeeForm({
   onSaved: (account: { email: string; temp_password: string } | null) => void;
 }) {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [localDepartments, setLocalDepartments] = useState<Department[]>(departments);
   const [positions, setPositions] = useState<string[]>([]);
   const [newDeptOpen, setNewDeptOpen] = useState(false);
-  const [newDept, setNewDept] = useState({ code: "", name: "" });
+  const [newDept, setNewDept] = useState({ code: "", name: "", default_location_id: "" });
 
   useEffect(() => {
     api<{ items: string[] }>("/api/positions").then((d) => setPositions(d.items)).catch(() => {});
@@ -274,12 +324,18 @@ function EmployeeForm({
   const addDepartment = async () => {
     if (!newDept.code.trim() || !newDept.name.trim()) { toast("Kode dan nama departemen wajib diisi", "error"); return; }
     try {
-      const data = await api<{ id: number }>("/api/departments", { body: { code: newDept.code.trim(), name: newDept.name.trim() } });
-      setLocalDepartments((prev) => [...prev, { id: data.id, code: newDept.code.trim().toUpperCase(), name: newDept.name.trim() }]);
-      set({ department_id: String(data.id) });
+      const data = await api<{ id: number }>("/api/departments", {
+        body: { code: newDept.code.trim(), name: newDept.name.trim(), default_location_id: newDept.default_location_id ? Number(newDept.default_location_id) : null },
+      });
+      const locId = newDept.default_location_id ? Number(newDept.default_location_id) : null;
+      setLocalDepartments((prev) => [...prev, {
+        id: data.id, code: newDept.code.trim().toUpperCase(), name: newDept.name.trim(),
+        default_location_id: locId, default_location_name: locations.find((l) => l.id === locId)?.name ?? null,
+      }]);
+      set({ department_id: String(data.id), ...(locId && !form.location_ids.length ? { location_ids: [locId] } : {}) });
       setNewDeptOpen(false);
-      setNewDept({ code: "", name: "" });
-      toast("Departemen ditambahkan", "success");
+      setNewDept({ code: "", name: "", default_location_id: "" });
+      toast("Departemen ditambahkan" + (locId ? " dengan lokasi kerja default." : "."), "success");
     } catch (e) { toast(errMsg(e), "error"); }
   };
 
@@ -326,7 +382,11 @@ function EmployeeForm({
         <Field label="Tanggal Masuk"><input className="input" type="date" value={form.join_date} onChange={(e) => set({ join_date: e.target.value })} /></Field>
         <Field label="Departemen">
           <div className="flex gap-2">
-            <select className="input" value={form.department_id} onChange={(e) => set({ department_id: e.target.value })}>
+            <select className="input" value={form.department_id} onChange={(e) => {
+              const dept = localDepartments.find((d) => d.id === Number(e.target.value));
+              const autoLoc = dept?.default_location_id;
+              set({ department_id: e.target.value, ...(autoLoc && !form.location_ids.length ? { location_ids: [autoLoc] } : {}) });
+            }}>
               <option value="">- Tanpa departemen -</option>
               {localDepartments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
@@ -366,6 +426,7 @@ function EmployeeForm({
               <select className="input" value={form.role} onChange={(e) => set({ role: e.target.value })}>
                 <option value="employee">Karyawan</option>
                 <option value="manager">Manager</option>
+                {user?.role === "superadmin" && <option value="security">Security / Gate</option>}
               </select>
             </Field>
             <Field label="Password (opsional)" hint="Kosongkan untuk generate otomatis.">
@@ -401,6 +462,12 @@ function EmployeeForm({
           </Field>
           <Field label="Nama Departemen">
             <input className="input" value={newDept.name} onChange={(e) => setNewDept({ ...newDept, name: e.target.value })} placeholder="Finance" />
+          </Field>
+          <Field label="Lokasi Kerja Default" hint="Karyawan baru di divisi ini otomatis bisa absen di lokasi tersebut.">
+            <select className="input" value={newDept.default_location_id} onChange={(e) => setNewDept({ ...newDept, default_location_id: e.target.value })}>
+              <option value="">- Tanpa lokasi default -</option>
+              {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
           </Field>
         </div>
       </Modal>

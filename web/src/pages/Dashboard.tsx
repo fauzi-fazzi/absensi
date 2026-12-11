@@ -6,11 +6,12 @@ import { useEvents } from "../lib/events";
 import { Card, EmptyState, PageHeader, Spinner, StatCard, Avatar, Badge } from "../components/ui";
 import { Donut, Legend, TrendChart } from "../components/charts";
 import { fmtDateLong, fmtTime } from "../lib/format";
-import { useAuth } from "../lib/auth";
+import { useAuth, canPerm } from "../lib/auth";
 
 export function DashboardPage() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const allowed = canPerm(user, "dashboard");
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [trend, setTrend] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -34,22 +35,34 @@ export function DashboardPage() {
   }, [date, department, location]);
 
   useEffect(() => {
+    if (!allowed) { setLoading(false); return; }
     setLoading(true);
     load().catch((e) => toast(errMsg(e), "error")).finally(() => setLoading(false));
-  }, [load]);
+  }, [load, allowed]);
 
   useEffect(() => {
+    if (!allowed) return;
     api<{ items: any[] }>("/api/departments").then((d) => setDepartments(d.items)).catch(() => {});
     api<{ items: any[] }>("/api/locations").then((d) => setLocations(d.items)).catch(() => {});
-  }, []);
+  }, [allowed]);
 
   const refreshTimer = React.useRef<any>(null);
   useEvents((event) => {
     if (event !== "attendance") return;
     clearTimeout(refreshTimer.current);
     refreshTimer.current = setTimeout(() => { load().catch(() => {}); }, 1200);
-  });
+  }, [], allowed);
 
+  if (!allowed) {
+    return (
+      <div>
+        <PageHeader title="Dashboard" subtitle="Ringkasan kehadiran tim" />
+        <Card className="card-pad">
+          <EmptyState title="Dashboard khusus atasan/HRD" description="Akun Anda tidak memiliki akses ke dashboard. Gunakan menu Beranda untuk melihat presensi Anda." />
+        </Card>
+      </div>
+    );
+  }
   if (loading && !summary) return <Spinner label="Memuat dashboard..." />;
   if (!summary) return <EmptyState title="Gagal memuat dashboard" />;
 
@@ -89,7 +102,9 @@ export function DashboardPage() {
         <StatCard label="Alpa" value={s.absent} hint="tanpa keterangan" tone={s.absent ? "danger" : "default"} />
         <StatCard label="Izin/Cuti" value={s.leave} hint="disetujui" tone="info" />
         <StatCard label="Lembur" value={s.overtime} hint={`${s.early_leave} pulang cepat`} />
-        <StatCard label="Perlu Review" value={s.pending_review} hint={`${s.anomalies.rejected_scans_today} scan gagal`} tone={s.pending_review ? "warning" : "default"} />
+        {canPerm(user, "anomalies") && (
+          <StatCard label="Perlu Review" value={s.pending_review} hint={`${s.anomalies.rejected_scans_today} scan gagal`} tone={s.pending_review ? "warning" : "default"} />
+        )}
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">

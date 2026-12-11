@@ -1,6 +1,6 @@
 /** Manajemen izin/cuti: daftar pengajuan & persetujuan multi-level (FR-LVE). */
 import { useCallback, useEffect, useState } from "react";
-import { api, errMsg, type Employee, type LeaveRequest } from "../lib/api";
+import { api, downloadApiFile, errMsg, type Employee, type LeaveRequest } from "../lib/api";
 import { useToast } from "../lib/router";
 import { can, useAuth } from "../lib/auth";
 import {
@@ -15,6 +15,7 @@ type Approval = {
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   pending_l1: { label: "Menunggu Atasan", cls: "bg-amber-100 text-amber-700" },
+  pending_security: { label: "Menunggu Security", cls: "bg-indigo-100 text-indigo-700" },
   pending_hrd: { label: "Menunggu HRD", cls: "bg-sky-100 text-sky-700" },
   approved: { label: "Disetujui", cls: "bg-emerald-100 text-emerald-700" },
   rejected: { label: "Ditolak", cls: "bg-red-100 text-red-700" },
@@ -31,6 +32,7 @@ const ACTION_BADGE: Record<string, { label: string; cls: string }> = {
 const TABS = [
   { key: "pending", label: "Menunggu" },
   { key: "pending_l1", label: "Atasan" },
+  { key: "pending_security", label: "Security" },
   { key: "pending_hrd", label: "HRD" },
   { key: "approved", label: "Disetujui" },
   { key: "rejected", label: "Ditolak" },
@@ -62,7 +64,7 @@ export function LeavesPage() {
     setError("");
     try {
       const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
-      if (tab === "pending") qs.set("status", "pending_l1,pending_hrd");
+      if (tab === "pending") qs.set("status", "pending_l1,pending_security,pending_hrd");
       else if (tab !== "all") qs.set("status", tab);
       if (type) qs.set("type", type);
       const data = await api<{ items: LeaveItem[]; total: number }>(`/api/leaves?${qs.toString()}`);
@@ -100,19 +102,27 @@ export function LeavesPage() {
     }
   };
 
-  const canDecide = !!detail && ["pending_l1", "pending_hrd"].includes(detail.item.status) &&
-    ((detail.item.current_level === 1 && managerId != null && user?.employee_id === managerId) || can(user, "hrd"));
+  const isSelfRequest = !!detail && user?.employee_id != null && detail.item.employee_id === user.employee_id;
+  const canDecide = !!detail && ["pending_l1", "pending_security", "pending_hrd"].includes(detail.item.status) &&
+    !(isSelfRequest && user?.role !== "superadmin") &&
+    (
+      (detail.item.current_level === 1 && managerId != null && user?.employee_id === managerId) ||
+      (detail.item.current_level === 2 && user?.role === "security" && detail.item.type !== "koreksi") ||
+      can(user, "hrd")
+    );
 
   const decide = async (action: "approve" | "reject") => {
     if (!detail) return;
     setDeciding(true);
     try {
-      const data = await api<{ status: string; forwarded: boolean }>(`/api/leaves/${detail.item.id}/decide`, {
+      const data = await api<{ status: string; forwarded: string | null }>(`/api/leaves/${detail.item.id}/decide`, {
         method: "POST",
         body: { action, comment: comment || undefined },
       });
       toast(
-        data.forwarded ? "Pengajuan diteruskan ke HRD." : action === "approve" ? "Pengajuan disetujui." : "Pengajuan ditolak.",
+        data.forwarded === "security" ? "Pengajuan diteruskan ke Security."
+          : data.forwarded === "hrd" ? "Pengajuan diteruskan ke HRD."
+            : action === "approve" ? "Pengajuan disetujui." : "Pengajuan ditolak.",
         action === "approve" ? "success" : "info",
       );
       setDetail(null);
@@ -126,13 +136,18 @@ export function LeavesPage() {
 
   return (
     <div>
-      <PageHeader title="Izin & Cuti" subtitle="Kelola pengajuan izin, cuti, sakit, dan koreksi absen." />
+      <PageHeader
+        title="Izin & Cuti"
+        subtitle="Kelola pengajuan izin, tidak berangkat, cuti, sakit, dan koreksi absen."
+        actions={can(user, "hrd") ? <a className="btn-secondary" href="#/permits">Surat Digital</a> : undefined}
+      />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Tabs tabs={TABS} active={tab} onChange={(k) => { setTab(k); setPage(1); }} />
         <select className="input !w-auto" value={type} onChange={(e) => { setType(e.target.value); setPage(1); }}>
           <option value="">Semua jenis</option>
           <option value="izin">Izin</option>
+          <option value="tidak_berangkat">Tidak Berangkat</option>
           <option value="cuti">Cuti</option>
           <option value="sakit">Sakit</option>
           <option value="koreksi">Koreksi Absen</option>
@@ -229,6 +244,22 @@ export function LeavesPage() {
               </a>
             )}
 
+            {(detail.item as any).permit_code && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                <div className="text-xs font-medium uppercase tracking-wide text-emerald-700">Surat Digital</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-semibold text-emerald-900">{(detail.item as any).permit_code}</span>
+                  <a className="btn-secondary !px-2.5 !py-1 text-xs" href={`#/verify/${encodeURIComponent((detail.item as any).permit_token ?? (detail.item as any).permit_code)}`} target="_blank" rel="noopener noreferrer">Buka</a>
+                  <button
+                    className="btn-secondary !px-2.5 !py-1 text-xs"
+                    onClick={() => downloadApiFile(`/api/permits/${encodeURIComponent((detail.item as any).permit_code)}/letter.pdf`, `surat-${String((detail.item as any).permit_code).replace(/[^A-Za-z0-9]+/g, "-")}.pdf`)}
+                  >
+                    Unduh PDF
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div>
               <div className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Riwayat Persetujuan</div>
               {detail.approvals.length === 0 ? (
@@ -261,15 +292,23 @@ export function LeavesPage() {
                 <div className="mt-3 flex justify-end gap-2">
                   <button className="btn-danger" disabled={deciding} onClick={() => decide("reject")}>Tolak</button>
                   <button className="btn-primary" disabled={deciding} onClick={() => decide("approve")}>
-                    {detail.item.current_level === 1 && detail.item.type !== "koreksi" ? "Setujui & Teruskan" : "Setujui"}
+                    {detail.item.type === "koreksi"
+                      ? "Setujui"
+                      : detail.item.current_level === 1
+                        ? "Setujui & Teruskan ke Security"
+                        : detail.item.current_level === 2
+                          ? "Setujui (Security) & Teruskan ke HRD"
+                          : "Setujui Final"}
                   </button>
                 </div>
               </div>
             )}
 
-            {!canDecide && ["pending_l1", "pending_hrd"].includes(detail.item.status) && (
+            {!canDecide && ["pending_l1", "pending_security", "pending_hrd"].includes(detail.item.status) && (
               <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
-                Anda tidak memiliki wewenang untuk memutuskan pengajuan ini pada level saat ini.
+                {isSelfRequest && user?.role !== "superadmin"
+                  ? "Pemisahan tugas: Anda tidak dapat menyetujui pengajuan sendiri. Persetujuan dilanjutkan oleh atasan, Security, dan Super Admin."
+                  : "Anda tidak memiliki wewenang untuk memutuskan pengajuan ini pada level saat ini."}
               </div>
             )}
           </div>

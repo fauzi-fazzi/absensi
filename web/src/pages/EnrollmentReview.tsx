@@ -1,4 +1,4 @@
-/** Review HRD untuk enrollment yang ditahan karena indikasi duplikat (FR-ENR-06).
+/** Review Super Admin untuk enrollment yang ditahan karena indikasi duplikat (FR-ENR-06).
  *  Menampilkan perbandingan visual: wajah baru yang diambil vs kandidat karyawan mirip. */
 import React, { useEffect, useState } from "react";
 import { api, errMsg } from "../lib/api";
@@ -64,8 +64,8 @@ export function EnrollmentReviewPage() {
   return (
     <div>
       <PageHeader
-        title="Review Enrollment (Indikasi Duplikat)"
-        subtitle="Bandingkan wajah baru dengan kandidat karyawan yang mirip sebelum memutuskan."
+        title="Review Duplikat Wajah"
+        subtitle="Khusus Super Admin: bandingkan wajah baru dengan kandidat karyawan yang mirip sebelum memutuskan."
       />
       {loading ? <Spinner /> : !items.length ? (
         <Card><EmptyState title="Tidak ada enrollment tertahan" description="Semua enrollment berjalan normal. Item akan muncul di sini jika sistem mendeteksi kemungkinan duplikat wajah." /></Card>
