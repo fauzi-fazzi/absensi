@@ -28,9 +28,11 @@ export type GeoResult = {
 export function allowedLocations(employeeId: number, atTime = new Date()): GeoLocation[] {
   const iso = atTime.toISOString();
   const field = all<any>(
-    `SELECT fa.id, fa.label, fa.lat, fa.lng, fa.radius_m, l.name location_name, l.timezone, l.id location_id
+    `SELECT fa.id, fa.label, COALESCE(fa.lat, l.lat) lat, COALESCE(fa.lng, l.lng) lng, fa.radius_m,
+            l.name location_name, l.timezone, l.id location_id
      FROM field_assignments fa LEFT JOIN locations l ON l.id = fa.location_id
-     WHERE fa.employee_id = ? AND fa.start_at <= ? AND fa.end_at >= ? AND fa.lat IS NOT NULL`,
+     WHERE fa.employee_id = ? AND fa.start_at <= ? AND fa.end_at >= ?
+       AND COALESCE(fa.lat, l.lat) IS NOT NULL`,
     employeeId, iso, iso,
   );
   const out: GeoLocation[] = field.map((f) => ({
@@ -41,9 +43,21 @@ export function allowedLocations(employeeId: number, atTime = new Date()): GeoLo
     `SELECT l.* FROM locations l JOIN employee_locations el ON el.location_id = l.id
      WHERE el.employee_id = ? AND l.is_active = 1`, employeeId,
   );
-  const list = assigned.length ? assigned : all<any>("SELECT * FROM locations WHERE is_active = 1");
-  for (const l of list) {
+  // Tanpa penugasan, karyawan TIDAK diizinkan absen di lokasi mana pun (default deny),
+  // kecuali divisinya memiliki lokasi kerja default.
+  for (const l of assigned) {
     out.push({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, radius_m: l.radius_m, policy: l.policy, timezone: l.timezone, source: "assignment" });
+  }
+  if (!out.length) {
+    const deptLoc = all<any>(
+      `SELECT l.* FROM locations l
+       JOIN departments d ON d.default_location_id = l.id
+       JOIN employees e ON e.department_id = d.id
+       WHERE e.id = ? AND l.is_active = 1`, employeeId,
+    );
+    for (const l of deptLoc) {
+      out.push({ id: l.id, name: l.name, lat: l.lat, lng: l.lng, radius_m: l.radius_m, policy: l.policy, timezone: l.timezone, source: "assignment" });
+    }
   }
   return out;
 }
@@ -61,21 +75,24 @@ export function validateGeofence(employeeId: number, lat: number, lng: number, a
   if (!locations.length) {
     return { ok: false, inside: false, distance_m: Infinity, reason: "Belum ada lokasi kerja yang ditetapkan untuk Anda. Hubungi HRD.", location: null };
   }
-  let best: { loc: GeoLocation; distance: number } | null = null;
-  for (const loc of locations) {
-    const d = haversineMeters(lat, lng, loc.lat, loc.lng);
-    if (!best || d < best.distance) best = { loc, distance: d };
+  const ranked = locations
+    .map((loc) => ({ loc, distance: haversineMeters(lat, lng, loc.lat, loc.lng) }))
+    .sort((a, b) => a.distance - b.distance);
+  const nearest = ranked[0];
+  // Lolos bila posisi berada di dalam radius lokasi mana pun yang diizinkan
+  // (mis. area tugas luar), bukan hanya lokasi yang kebetulan paling dekat.
+  const covering = ranked.find((r) => r.distance <= r.loc.radius_m);
+  if (covering) {
+    return { ok: true, inside: true, distance_m: covering.distance, location: covering.loc };
   }
-  const { loc, distance } = best!;
-  const inside = distance <= loc.radius_m;
-  if (inside) return { ok: true, inside: true, distance_m: distance, location: loc };
-  if (loc.policy === "flexible") {
-    return { ok: true, inside: false, distance_m: distance, reason: "Di luar geofence (kebijakan fleksibel) - ditandai untuk review.", location: loc };
+  const flexible = ranked.find((r) => r.loc.policy === "flexible");
+  if (flexible) {
+    return { ok: true, inside: false, distance_m: flexible.distance, reason: "Di luar geofence (kebijakan fleksibel) - ditandai untuk review.", location: flexible.loc };
   }
   return {
-    ok: false, inside: false, distance_m: distance,
-    reason: `Anda di luar area kerja ${loc.name} (${formatDistance(distance)} dari batas ${loc.radius_m} m).`,
-    location: loc,
+    ok: false, inside: false, distance_m: nearest.distance,
+    reason: `Anda di luar area kerja ${nearest.loc.name} (${formatDistance(nearest.distance)} dari batas ${nearest.loc.radius_m} m).`,
+    location: nearest.loc,
   };
 }
 

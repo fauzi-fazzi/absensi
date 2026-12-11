@@ -6,9 +6,10 @@ import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { UPLOAD_DIR } from "../config.ts";
 import { localDate } from "../lib/time.ts";
+import { fileUrl } from "../lib/files.ts";
 
 export function employeeProfileUrl(employeeId: number, photoRef: string | null | undefined): string | null {
-  return photoRef ? `/uploads/${photoRef}` : null;
+  return fileUrl(photoRef);
 }
 
 export function employeeBrief(row: any) {
@@ -18,12 +19,14 @@ export function employeeBrief(row: any) {
     nip: row.nip,
     name: row.name,
     email: row.email,
+    phone: row.phone ?? null,
     position: row.position,
     department_id: row.department_id,
     department_name: row.department_name ?? null,
     manager_id: row.manager_id,
     status: row.status,
     enrollment_status: row.enrollment_status,
+    join_date: row.join_date ?? null,
     photo_url: employeeProfileUrl(row.id, row.photo_ref),
   };
 }
@@ -67,36 +70,53 @@ export function notifyManagement(employeeId: number, title: string, body?: strin
 
 export type MatchCandidate = { employee_id: number; name: string; nip: string; score: number; template_id: number };
 
+type CachedTemplate = { template_id: number; employee_id: number; name: string; nip: string; status: string; vector: number[] };
+let templateCache: { at: number; rows: CachedTemplate[] } | null = null;
+const TEMPLATE_CACHE_MS = Number(process.env.TEMPLATE_CACHE_MS || 30_000);
+
+export function invalidateTemplateCache(): void {
+  templateCache = null;
+}
+
+function activeTemplates(): CachedTemplate[] {
+  if (templateCache && Date.now() - templateCache.at < TEMPLATE_CACHE_MS) return templateCache.rows;
+  const rows = all<any>(
+    `SELECT ft.id template_id, ft.embedding_encrypted, ft.employee_id, e.name, e.nip, e.status
+     FROM face_templates ft JOIN employees e ON e.id = ft.employee_id
+     WHERE ft.is_active = 1`,
+  );
+  const out: CachedTemplate[] = [];
+  for (const row of rows) {
+    try {
+      out.push({
+        template_id: row.template_id, employee_id: row.employee_id, name: row.name, nip: row.nip,
+        status: row.status, vector: decryptEmbedding(row.embedding_encrypted),
+      });
+    } catch (e) { console.error("[match] gagal dekripsi template", row.template_id, e); }
+  }
+  templateCache = { at: Date.now(), rows: out };
+  return out;
+}
+
 /**
  * Pencocokan 1:N di server (FR-ATT-01/06, FR-LIV-06).
- * Cosine similarity pada embedding L2-normalized.
+ * Embedding template di-cache agar scan berulang tidak mendekripsi semua template.
  */
 export function matchTemplates(embedding: number[], opts: { locationId?: number | null; employeeId?: number | null; onlyEnrolled?: boolean } = {}): MatchCandidate[] {
   const query = l2normalize(embedding);
-  const conds: string[] = ["ft.is_active = 1"];
-  const params: any[] = [];
-  if (opts.employeeId) { conds.push("ft.employee_id = ?"); params.push(opts.employeeId); }
-  if (opts.onlyEnrolled !== false) conds.push("e.status = 'active'");
+  let rows = activeTemplates();
+  if (opts.onlyEnrolled !== false) rows = rows.filter((r) => r.status === "active");
+  if (opts.employeeId) rows = rows.filter((r) => r.employee_id === opts.employeeId);
   if (opts.locationId) {
-    conds.push(`(NOT EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id)
-      OR EXISTS (SELECT 1 FROM employee_locations el WHERE el.employee_id = e.id AND el.location_id = ?))`);
-    params.push(opts.locationId);
+    // Semantik sama dengan query lama: tanpa penugasan lokasi = boleh di mana saja;
+    // dengan penugasan = hanya lokasi yang ditugaskan.
+    const assignedAny = new Set(all<{ employee_id: number }>("SELECT DISTINCT employee_id FROM employee_locations").map((r) => r.employee_id));
+    const assignedLoc = new Set(all<{ employee_id: number }>("SELECT employee_id FROM employee_locations WHERE location_id = ?", opts.locationId).map((r) => r.employee_id));
+    rows = rows.filter((r) => !assignedAny.has(r.employee_id) || assignedLoc.has(r.employee_id));
   }
-  const rows = all<any>(
-    `SELECT ft.id template_id, ft.embedding_encrypted, ft.employee_id, e.name, e.nip
-     FROM face_templates ft JOIN employees e ON e.id = ft.employee_id
-     WHERE ${conds.join(" AND ")}`,
-    ...params,
-  );
-  const candidates: MatchCandidate[] = [];
-  for (const row of rows) {
-    try {
-      const emb = decryptEmbedding(row.embedding_encrypted);
-      candidates.push({ employee_id: row.employee_id, name: row.name, nip: row.nip, score: cosineSimilarity(query, emb), template_id: row.template_id });
-    } catch (e) { console.error("[match] gagal dekripsi template", row.template_id, e); }
-  }
-  candidates.sort((a, b) => b.score - a.score);
-  return candidates;
+  return rows
+    .map((r) => ({ employee_id: r.employee_id, name: r.name, nip: r.nip, score: cosineSimilarity(query, r.vector), template_id: r.template_id }))
+    .sort((a, b) => b.score - a.score);
 }
 
 /** Embedding dari body request (array atau base64 float32). */
@@ -119,6 +139,7 @@ export function logScanAttempt(params: {
   result: "accepted" | "rejected" | "gray_zone" | "no_face" | "locked";
   failReason?: string | null; matchScore?: number | null; livenessScore?: number | null;
   livenessMode?: string | null; eventTime?: string; evidenceRef?: string | null;
+  lat?: number | null; lng?: number | null; gpsAccuracy?: number | null;
 }) {
   try {
     insert("scan_attempts", {
@@ -130,6 +151,9 @@ export function logScanAttempt(params: {
       match_score: params.matchScore ?? null,
       liveness_score: params.livenessScore ?? null,
       liveness_mode: params.livenessMode ?? null,
+      lat: params.lat ?? null,
+      lng: params.lng ?? null,
+      gps_accuracy: params.gpsAccuracy ?? null,
       event_time: params.eventTime ?? new Date().toISOString(),
       evidence_ref: params.evidenceRef ?? null,
     });
@@ -193,18 +217,32 @@ export function saveProfilePhoto(employeeId: number, base64: string | undefined)
 
 /* --------------------------- Kunci percobaan gagal ---------------------- */
 
+/** Alasan yang dihitung sebagai kegagalan verifikasi wajah (anti brute-force).
+ *  Kegagalan non-biometrik (geofence, duplikat, belum enroll, dsb.) TIDAK
+ *  mengunci akun agar karyawan tidak terkunci hanya karena salah lokasi. */
+const BIOMETRIC_FAIL_REASONS = ["face_mismatch", "other_employee_face", "server_reverify_failed", "face_not_recognized"];
+
 /** FR-ATT-10: batasi percobaan gagal beruntun. */
-export function checkFailedLock(deviceId?: number | null, employeeId?: number | null): { locked: boolean; count: number } {
-  const limit = settingNum("failed_attempt_lock");
-  const mins = settingNum("failed_attempt_lock_min");
+export function checkFailedLock(deviceId?: number | null, employeeId?: number | null): { locked: boolean; count: number; retryAfterSec: number } {
+  const limit = settingNum("failed_attempt_lock") || 5;
+  const mins = settingNum("failed_attempt_lock_min") || 5;
   const since = new Date(Date.now() - mins * 60000).toISOString();
-  const row = get<{ n: number }>(
-    `SELECT COUNT(*) n FROM scan_attempts
-     WHERE result = 'rejected' AND event_time >= ? AND (device_id = ? OR (? IS NULL AND employee_id = ?))`,
-    since, deviceId ?? -1, deviceId ?? null, employeeId ?? -1,
+  const rows = all<{ event_time: string }>(
+    `SELECT event_time FROM scan_attempts
+     WHERE result = 'rejected' AND fail_reason IN (${BIOMETRIC_FAIL_REASONS.map(() => "?").join(",")})
+       AND event_time >= ? AND (device_id = ? OR (? IS NULL AND employee_id = ?))
+     ORDER BY event_time DESC`,
+    ...BIOMETRIC_FAIL_REASONS, since, deviceId ?? -1, deviceId ?? null, employeeId ?? -1,
   );
-  const count = row?.n ?? 0;
-  return { locked: count >= limit, count };
+  const count = rows.length;
+  let retryAfterSec = 0;
+  if (count >= limit) {
+    // Lock terbuka saat kegagalan tertua (di antara `limit` terbaru) keluar dari jendela waktu.
+    const unlockIdx = Math.min(count - limit, count - 1);
+    const unlockAt = Date.parse(rows[unlockIdx].event_time) + mins * 60000;
+    retryAfterSec = Math.max(1, Math.ceil((unlockAt - Date.now()) / 1000));
+  }
+  return { locked: count >= limit, count, retryAfterSec };
 }
 
 /* ------------------------------- Nonce ---------------------------------- */

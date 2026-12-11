@@ -40,8 +40,37 @@ bun run dev:web        # Vite dev server di :5173 (proxy /api → :8787)
 Test backend:
 
 ```bash
-bun test server/tests   # 33 test: geofence, status absensi, kripto, RBAC, export, dll.
+bun test server/tests   # 53 test: geofence, status absensi, kripto, RBAC, export, dll.
+bun run e2e             # uji fraud/keamanan end-to-end (server terisolasi)
+bun run test:all        # typecheck + unit + build + E2E, simpan laporan
 ```
+
+Laporan otomatis disimpan di `reports/test-report-<waktu>.md` dan `.json`.
+
+### Menjalankan untuk produksi
+
+```bash
+NODE_ENV=production \
+JWT_SECRET="$(openssl rand -base64 48)" \
+BIOMETRIC_MASTER_KEY="$(openssl rand -base64 32)" \
+BOOTSTRAP_ADMIN_EMAIL="admin@perusahaan.co.id" \
+BOOTSTRAP_ADMIN_PASSWORD="password-kuat-minimal-12-karakter" \
+bun run start
+```
+
+- Panel akun demo otomatis **hilang** di build produksi.
+- Seed demo **tidak** berjalan di produksi; Super Admin pertama dibuat dari `BOOTSTRAP_ADMIN_*`.
+- Aplikasi menolak start bila `JWT_SECRET`/`BIOMETRIC_MASTER_KEY` kosong.
+- Berkas upload hanya bisa diakses lewat URL bertanda tangan (kedaluwarsa 24 jam).
+- Surat digital dapat diunduh sebagai **PDF ber-QR**; set `APP_PUBLIC_URL` agar QR mengarah ke domain produksi.
+- Scan mobile wajib menyertakan **bukti frame** (`require_liveness_evidence=1`).
+- Login terkunci sementara setelah 5 kali gagal (dapat diubah di Pengaturan → Keamanan Akun).
+- Fitur MFA dinonaktifkan dari antarmuka; email akun dapat diubah oleh Super Admin di menu **Pengguna → Ubah Email**.
+- Scan mobile memakai tantangan liveness sekali pakai dari server (anti replay).
+- Backups database otomatis harian di `data/backups` (retensi default 14 hari).
+- Health check: `GET /api/health`.
+- Jika API dipanggil dari domain lain, set `ALLOWED_ORIGINS=https://domain-anda`.
+- Di belakang reverse proxy, set `TRUST_PROXY=1` agar IP klien dibaca dari `X-Forwarded-For`.
 
 ### Akun demo (password: `demo1234`)
 

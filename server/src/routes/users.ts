@@ -1,36 +1,51 @@
 /** Manajemen pengguna & peran (role permission) - khusus Super Admin. */
 import { Router, HttpError, paginate, requireFields } from "../lib/http.ts";
-import { all, get, insert, run, update } from "../db/index.ts";
+import { all, get, insert, run, setSetting, update } from "../db/index.ts";
 import { requireRole } from "../lib/rbac.ts";
+import { PERMISSIONS, ROLES, SUPERADMIN_ONLY, getPermissionMatrix, type PermissionMatrix } from "../lib/permissions.ts";
 import { audit } from "../lib/audit.ts";
 import { randomToken } from "../lib/crypto.ts";
+import { fileUrl } from "../lib/files.ts";
 
 export const userRoutes = new Router();
 
-const ROLES = ["employee", "manager", "hrd", "superadmin"];
-
-/** Matriks izin per peran (sumber tunggal untuk UI & dokumentasi). */
-const PERMISSIONS: { module: string; description: string; roles: string[] }[] = [
-  { module: "Absen check-in / check-out", description: "Scan wajah (mobile/kiosk)", roles: ROLES },
-  { module: "Riwayat absensi pribadi", description: "Lihat kehadiran, lembur, sisa cuti sendiri", roles: ROLES },
-  { module: "Ajukan izin / cuti / koreksi", description: "Pengajuan & pembatalan milik sendiri", roles: ROLES },
-  { module: "Dashboard & rekap tim", description: "Kehadiran anggota (manager: departemennya)", roles: ["manager", "hrd", "superadmin"] },
-  { module: "Persetujuan L1 (atasan)", description: "Setujui izin/cuti anggota tim", roles: ["manager", "hrd", "superadmin"] },
-  { module: "Persetujuan final (HRD)", description: "Keputusan akhir izin/cuti", roles: ["hrd", "superadmin"] },
-  { module: "Enrollment & reset wajah", description: "Daftar, review duplikat, hapus template", roles: ["hrd", "superadmin"] },
-  { module: "Override absensi manual", description: "Koreksi dengan alasan & audit", roles: ["hrd", "superadmin"] },
-  { module: "Kelola shift, lokasi, hari libur", description: "Termasuk rotasi shift bergantian", roles: ["hrd", "superadmin"] },
-  { module: "Laporan & export", description: "Rekap harian/bulanan/payroll", roles: ["manager", "hrd", "superadmin"] },
-  { module: "Lihat audit log", description: "Jejak aksi sensitif", roles: ["hrd", "superadmin"] },
-  { module: "Kelola pengguna & role", description: "Buat akun, ubah peran, reset password", roles: ["superadmin"] },
-  { module: "Kelola perangkat kiosk", description: "Registrasi, cabut, remote wipe", roles: ["superadmin"] },
-  { module: "Konfigurasi sistem", description: "Threshold, liveness, retensi, reset data", roles: ["superadmin"] },
-];
-
 userRoutes.get("/api/admin/permissions", async (ctx) => {
   requireRole(ctx.user, ["superadmin"]);
-  return ctx.json({ roles: ROLES, items: PERMISSIONS });
+  const matrix = getPermissionMatrix();
+  return ctx.json({
+    roles: ROLES,
+    items: PERMISSIONS.map((p) => ({ ...p, roles: ROLES.filter((r) => matrix[r].includes(p.key)) })),
+    defaults: PERMISSIONS,
+    matrix,
+  });
 }, { auth: "user" });
+
+userRoutes.put("/api/admin/permissions", async (ctx) => {
+  requireRole(ctx.user, ["superadmin"]);
+  const body = await ctx.body();
+  const matrix: PermissionMatrix = getPermissionMatrix();
+  const validKeys = PERMISSIONS.map((p) => p.key);
+  for (const role of ROLES) {
+    if (Array.isArray(body?.[role])) matrix[role] = body[role].filter((k: string) => validKeys.includes(k));
+  }
+  for (const key of ["permissions", "users", "settings"]) {
+    if (!matrix.superadmin.includes(key)) matrix.superadmin.push(key);
+  }
+  // Fitur tertentu tidak boleh diberikan ke peran lain (kebijakan anti-kecurangan).
+  for (const role of ROLES) {
+    if (role === "superadmin") continue;
+    matrix[role] = matrix[role].filter((k) => !SUPERADMIN_ONLY.includes(k));
+  }
+  for (const key of SUPERADMIN_ONLY) {
+    if (!matrix.superadmin.includes(key)) matrix.superadmin.push(key);
+  }
+  setSetting("role_permissions", JSON.stringify(matrix), ctx.user!.id);
+  audit({
+    actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "permissions.updated",
+    objectType: "settings", objectId: "role_permissions", detail: matrix, ip: ctx.ip,
+  });
+  return ctx.json({ ok: true, matrix });
+}, { auth: "user", rate: 30 });
 
 userRoutes.get("/api/admin/users", async (ctx) => {
   requireRole(ctx.user, ["superadmin"]);
@@ -38,7 +53,7 @@ userRoutes.get("/api/admin/users", async (ctx) => {
   const conds: string[] = ["1=1"];
   const params: any[] = [];
   const q = ctx.query;
-  if (q.get("search")) { conds.push("(u.email LIKE ? OR e.name LIKE ? OR e.nip LIKE ?)"); const s = `%${q.get("search")}%`; params.push(s, s, s); }
+  if (q.get("search")) { conds.push("(u.email LIKE ? OR u.username LIKE ? OR e.name LIKE ? OR e.nip LIKE ?)"); const s = `%${q.get("search")}%`; params.push(s, s, s, s); }
   if (q.get("role")) { conds.push("u.role = ?"); params.push(q.get("role")); }
   if (q.get("status") === "active") conds.push("u.is_active = 1");
   if (q.get("status") === "inactive") conds.push("u.is_active = 0");
@@ -46,16 +61,17 @@ userRoutes.get("/api/admin/users", async (ctx) => {
   const total = get<{ n: number }>(
     `SELECT COUNT(*) n FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE ${where}`, ...params)?.n ?? 0;
   const rows = all<any>(
-    `SELECT u.id, u.email, u.role, u.is_active, u.mfa_enabled, u.last_login_at, u.created_at,
-            u.employee_id, e.name AS employee_name, e.nip, e.photo_ref
+    `SELECT u.id, u.email, u.username, u.role, u.is_active, u.mfa_enabled, u.last_login_at, u.created_at,
+            u.employee_id, e.name AS employee_name, e.nip, e.position, e.photo_ref, d.name AS department_name
      FROM users u LEFT JOIN employees e ON e.id = u.employee_id
+     LEFT JOIN departments d ON d.id = e.department_id
      WHERE ${where} ORDER BY u.role DESC, e.name LIMIT ? OFFSET ?`, ...params, limit, offset);
   return ctx.json({
     items: rows.map((r) => ({
       ...r,
       is_active: !!r.is_active,
       mfa_enabled: !!r.mfa_enabled,
-      photo_url: r.photo_ref ? `/uploads/${r.photo_ref}` : null,
+      photo_url: fileUrl(r.photo_ref),
     })),
     total, page, limit,
   });
@@ -111,8 +127,24 @@ userRoutes.patch("/api/admin/users/:id", async (ctx) => {
     data.is_active = active ? 1 : 0;
     if (!active) run("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", new Date().toISOString(), id);
   }
+  if (body.email !== undefined) {
+    const email = String(body.email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(422, "Format email tidak valid.", "validation_error");
+    if (get("SELECT id FROM users WHERE email = ? AND id != ?", email, id)) {
+      throw new HttpError(409, "Email sudah digunakan akun lain.", "duplicate_email");
+    }
+    if (target.employee_id && get("SELECT id FROM employees WHERE email = ? AND id != ?", email, target.employee_id)) {
+      throw new HttpError(409, "Email sudah digunakan karyawan lain.", "duplicate_email");
+    }
+    data.email = email;
+  }
   if (!Object.keys(data).length) throw new HttpError(422, "Tidak ada perubahan.", "validation_error");
   update("users", id, data);
+  if (data.email && target.employee_id) {
+    update("employees", target.employee_id, { email: data.email, updated_at: new Date().toISOString() });
+    // Wajib login ulang dengan email baru pada sesi berikutnya.
+    run("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", new Date().toISOString(), id);
+  }
   audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "user.updated", objectType: "user", objectId: id, detail: { email: target.email, ...data }, ip: ctx.ip });
   return ctx.json({ ok: true });
 }, { auth: "user", rate: 30 });

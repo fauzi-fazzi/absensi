@@ -2,8 +2,9 @@
 import type { AuthUser, Role } from "./http.ts";
 import { HttpError } from "./http.ts";
 import { all, get } from "../db/index.ts";
+import { hasPermission, requestPermStore } from "./permissions.ts";
 
-export const roleRank: Record<Role, number> = { employee: 1, manager: 2, hrd: 3, superadmin: 4 };
+export const roleRank: Record<Role, number> = { employee: 1, security: 1, manager: 2, hrd: 3, superadmin: 4 };
 
 export function isAtLeast(user: AuthUser, role: Role): boolean {
   return roleRank[user.role] >= roleRank[role];
@@ -11,7 +12,21 @@ export function isAtLeast(user: AuthUser, role: Role): boolean {
 
 export function requireRole(user: AuthUser | null, roles: Role[]) {
   if (!user) throw new HttpError(401, "Autentikasi diperlukan", "unauthorized");
+  const store = requestPermStore.getStore();
+  if (store?.permission && store.userId === user.id && hasPermission(user, store.permission)) return;
   if (!roles.includes(user.role)) throw new HttpError(403, "Anda tidak memiliki akses untuk aksi ini", "forbidden");
+}
+
+/**
+ * Ketat: hanya Super Admin. Tidak dapat dilewati oleh matriks izin.
+ * Dipakai untuk fitur investigasi/anti-kecurangan (audit, anomali, review,
+ * perangkat kiosk) agar HRD/atasan tidak bisa mendapatkannya lewat konfigurasi.
+ */
+export function requireSuperadmin(user: AuthUser | null) {
+  if (!user) throw new HttpError(401, "Autentikasi diperlukan", "unauthorized");
+  if (user.role !== "superadmin") {
+    throw new HttpError(403, "Fitur ini hanya untuk Super Admin", "forbidden");
+  }
 }
 
 /**

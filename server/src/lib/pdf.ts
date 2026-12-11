@@ -25,6 +25,20 @@ function latin1(s: string): Uint8Array {
 
 type Cmd = string;
 
+/** Perkiraan lebar teks Helvetica (cukup untuk perataan & pemotongan). */
+const CHAR_W = 0.52;
+function fitText(text: string, maxWidth: number, size: number): string {
+  const maxChars = Math.max(1, Math.floor(maxWidth / (size * CHAR_W)));
+  if (text.length <= maxChars) return text;
+  return maxChars <= 3 ? text.slice(0, maxChars) : `${text.slice(0, maxChars - 3)}...`;
+}
+function alignX(text: string, x: number, width: number, size: number, align?: "left" | "right" | "center"): number {
+  const w = text.length * size * CHAR_W;
+  if (align === "right") return Math.max(x + 2, x + width - 3 - w);
+  if (align === "center") return Math.max(x + 2, x + (width - w) / 2);
+  return x + 3;
+}
+
 function buildPages(report: PdfReport): Cmd[][] {
   const { columns, rows } = report;
   const tableW = columns.reduce((a, c) => a + c.width, 0);
@@ -49,10 +63,10 @@ function buildPages(report: PdfReport): Cmd[][] {
     let x = MARGIN;
     for (let i = 0; i < columns.length; i++) {
       const c = columns[i];
-      const tx = c.align === "right" ? x + widths[i] - 4 : c.align === "center" ? x + widths[i] / 2 : x + 3;
-      const anchor = c.align === "right" ? "1 0 0 1" : "1 0 0 1";
-      const shift = c.align === "right" ? ` (${pdfEscape(c.header)}) Tj ET` : ` (${pdfEscape(c.header)}) Tj ET`;
-      cmds.push("1 g", `BT /F2 8.5 Tf ${anchor} ${tx.toFixed(1)} ${(y + 1).toFixed(1)} Tm${shift}`);
+      const size = 8.5;
+      const text = fitText(c.header, widths[i] - 6, size);
+      const tx = alignX(text, x, widths[i], size, c.align);
+      cmds.push("1 g", `BT /F2 ${size} Tf 1 0 0 1 ${tx.toFixed(1)} ${(y + 1).toFixed(1)} Tm (${pdfEscape(text)}) Tj ET`);
       x += widths[i];
     }
     y -= HEADER_H + 2;
@@ -73,9 +87,10 @@ function buildPages(report: PdfReport): Cmd[][] {
     cmds.push("0.1 g");
     for (let i = 0; i < columns.length; i++) {
       const c = columns[i];
-      const text = cellText(row[c.key]).slice(0, Math.floor(widths[i] / 4.6));
-      const tx = c.align === "right" ? x + widths[i] - 4 : c.align === "center" ? x + widths[i] / 2 : x + 3;
-      cmds.push(`BT /F1 8.5 Tf 1 0 0 1 ${tx.toFixed(1)} ${(y + 1).toFixed(1)} Tm (${pdfEscape(text)}) Tj ET`);
+      const size = 8.5;
+      const text = fitText(cellText(row[c.key]), widths[i] - 6, size);
+      const tx = alignX(text, x, widths[i], size, c.align);
+      cmds.push(`BT /F1 ${size} Tf 1 0 0 1 ${tx.toFixed(1)} ${(y + 1).toFixed(1)} Tm (${pdfEscape(text)}) Tj ET`);
       x += widths[i];
     }
     // garis bawah baris

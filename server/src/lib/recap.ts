@@ -15,20 +15,42 @@ export type EmployeeRef = { id: number; nip: string; name: string; department_na
 
 function logsFor(employeeId: number, workDate: string) {
   return all<any>(
-    `SELECT al.*, l.name AS location_name FROM attendance_logs al
+    `SELECT al.*, COALESCE(l.name, al.location_label) AS location_name FROM attendance_logs al
      LEFT JOIN locations l ON l.id = al.location_id
      WHERE al.employee_id = ? AND al.work_date = ? ORDER BY al.event_time ASC`,
     employeeId, workDate,
   );
 }
 
-export function dailyRow(employee: EmployeeRef, date: string): DailyRow {
+/** Ambil log semua karyawan untuk satu tanggal dalam satu query (dibagi per 500 id). */
+function logsForMany(employeeIds: number[], workDate: string): Map<number, any[]> {
+  const map = new Map<number, any[]>();
+  const ids = [...new Set(employeeIds)].filter((id) => Number.isFinite(id) && id > 0);
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    const marks = chunk.map(() => "?").join(",");
+    const rows = all<any>(
+      `SELECT al.*, COALESCE(l.name, al.location_label) AS location_name FROM attendance_logs al
+       LEFT JOIN locations l ON l.id = al.location_id
+       WHERE al.employee_id IN (${marks}) AND al.work_date = ? ORDER BY al.event_time ASC`,
+      ...chunk, workDate,
+    );
+    for (const row of rows) {
+      const list = map.get(row.employee_id) ?? [];
+      list.push(row);
+      map.set(row.employee_id, list);
+    }
+  }
+  return map;
+}
+
+export function dailyRow(employee: EmployeeRef, date: string, logRows?: any[], holidayArg?: { holiday: boolean; name?: string }): DailyRow {
   const tz = employeeTimezone(employee.id);
   const shift = resolveShift(employee.id, date);
-  const logs = logsFor(employee.id, date);
+  const logs = logRows ?? logsFor(employee.id, date);
   const inLog = logs.find((l) => l.type === "in") ?? null;
   const outLog = [...logs].reverse().find((l) => l.type === "out") ?? null;
-  const holiday = isHoliday(date);
+  const holiday = holidayArg ?? isHoliday(date);
   const leave = approvedLeaveOn(employee.id, date);
 
   let status: string;
@@ -76,7 +98,9 @@ function localTime(iso: string, tz: string): string {
 }
 
 export function dailyRecap(employees: EmployeeRef[], date: string): DailyRow[] {
-  return employees.map((e) => dailyRow(e, date));
+  const logMap = logsForMany(employees.map((e) => e.id), date);
+  const holiday = isHoliday(date);
+  return employees.map((e) => dailyRow(e, date, logMap.get(e.id) ?? [], holiday));
 }
 
 export type MonthlySummary = {

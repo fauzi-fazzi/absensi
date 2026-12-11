@@ -3,7 +3,7 @@ import { Router, HttpError, requireFields } from "../lib/http.ts";
 import { all, get, insert, run, update } from "../db/index.ts";
 import { sha256 } from "../lib/crypto.ts";
 import { audit } from "../lib/audit.ts";
-import { requireRole } from "../lib/rbac.ts";
+import { requireRole, requireSuperadmin } from "../lib/rbac.ts";
 import { randomBytes } from "node:crypto";
 
 export const deviceRoutes = new Router();
@@ -24,7 +24,7 @@ function deviceDto(d: any) {
 }
 
 deviceRoutes.get("/api/devices", async (ctx) => {
-  requireRole(ctx.user, ["hrd", "superadmin"]);
+  requireSuperadmin(ctx.user);
   const rows = all<any>(
     `SELECT d.*, l.name AS location_name FROM devices d LEFT JOIN locations l ON l.id = d.location_id ORDER BY d.name`);
   return ctx.json({ items: rows.map(deviceDto) });

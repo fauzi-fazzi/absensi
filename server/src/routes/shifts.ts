@@ -1,6 +1,6 @@
 /** Manajemen shift & penugasan (FR-DSH-02). */
 import { Router, HttpError, requireFields } from "../lib/http.ts";
-import { all, get, insert, run, update } from "../db/index.ts";
+import { all, get, insert, run, tx, update } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { requireRole } from "../lib/rbac.ts";
 
@@ -29,6 +29,39 @@ shiftRoutes.post("/api/shifts", async (ctx) => {
   audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "shift.created", objectType: "shift", objectId: id, detail: body, ip: ctx.ip });
   return ctx.json({ id, ok: true }, 201);
 }, { auth: "user" });
+
+/** Setup cepat: buat/perbarui shift default dan opsional terapkan ke semua karyawan aktif. */
+shiftRoutes.post("/api/shifts/apply-default", async (ctx) => {
+  requireRole(ctx.user, ["hrd", "superadmin"]);
+  const body = await ctx.body();
+  validateShift(body);
+  const name = String(body.name).slice(0, 80);
+  const data = {
+    name, start_time: body.start_time, end_time: body.end_time,
+    tolerance_min: Number(body.tolerance_min ?? 15), break_min: Number(body.break_min ?? 60),
+    crosses_midnight: body.end_time <= body.start_time ? 1 : 0,
+    timezone: body.timezone || "Asia/Jakarta", is_active: 1,
+  };
+  let shift = get<any>("SELECT * FROM shifts WHERE name = ? ORDER BY id LIMIT 1", name);
+  const shiftId = shift ? (update("shifts", shift.id, data), shift.id) : insert("shifts", data);
+  let assigned = 0;
+  if (body.apply_to_all) {
+    const today = new Date().toISOString().slice(0, 10);
+    const employees = all<{ id: number }>("SELECT id FROM employees WHERE status = 'active'");
+    tx(() => {
+      for (const e of employees) {
+        run("UPDATE shift_assignments SET effective_to = ? WHERE employee_id = ? AND effective_to IS NULL", today, e.id);
+        insert("shift_assignments", { employee_id: e.id, shift_id: shiftId, effective_from: today, effective_to: null });
+      }
+    });
+    assigned = employees.length;
+  }
+  audit({
+    actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "shift.apply_default",
+    objectType: "shift", objectId: shiftId, detail: { ...data, assigned }, ip: ctx.ip,
+  });
+  return ctx.json({ ok: true, shift_id: shiftId, assigned });
+}, { auth: "user", rate: 30 });
 
 shiftRoutes.put("/api/shifts/:id", async (ctx) => {
   requireRole(ctx.user, ["hrd", "superadmin"]);

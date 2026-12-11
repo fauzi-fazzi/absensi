@@ -192,6 +192,34 @@ export function computeStatus(params: {
   return { ...base, status: "on_time", work_minutes: workMinutes, note: `Selesai shift ${shift.name}` };
 }
 
+/** Sudah ada absen tipe tertentu pada hari kerja yang sama? (satu check-in/out per hari kerja) */
+export function alreadyLoggedOnDay(employeeId: number, workDate: string, type: "in" | "out"): boolean {
+  return !!get(
+    "SELECT 1 x FROM attendance_logs WHERE employee_id = ? AND work_date = ? AND type = ? LIMIT 1",
+    employeeId, workDate, type,
+  );
+}
+
+export type FaceVerdict = "verified" | "gray_zone" | "mismatch" | "other_employee";
+
+/**
+ * Hasil verifikasi 1:1 yang juga memeriksa kandidat 1:N.
+ * Jika wajah yang discan justru cocok dengan karyawan LAIN (>= ambang) dan lebih
+ * mirip daripada template milik akun yang login, absensi ditolak sebagai
+ * "wajah milik orang lain" — mencegah satu wajah dipakai untuk akun berbeda.
+ */
+export function classifyFaceMatch(
+  ownScore: number,
+  otherBestScore: number | null,
+  grayLow: number,
+  threshold: number,
+): FaceVerdict {
+  if (otherBestScore != null && otherBestScore >= threshold && otherBestScore > ownScore) return "other_employee";
+  if (ownScore >= threshold) return "verified";
+  if (ownScore >= grayLow) return "gray_zone";
+  return "mismatch";
+}
+
 /** Anti-duplikat & urutan logis (FR-ATT-07). Throw HttpError 409 bila ditolak. */
 export function assertNoDuplicate(employeeId: number, type: "in" | "out", atTime: Date, opts: { allowReview?: boolean } = {}): void {
   const windowMin = settingNum("duplicate_window_min");
@@ -231,13 +259,14 @@ export function assertNoDuplicate(employeeId: number, type: "in" | "out", atTime
 /** Cek kuota cuti tahunan (FR-LVE-04). */
 export function leaveBalance(employeeId: number, year = new Date().getFullYear()): { quota: number; used: number; remaining: number } {
   const quota = settingNum("leave_annual_quota");
-  const rows = all<{ start_date: string; end_date: string; type: string }>(
-    `SELECT start_date, end_date, type FROM leave_requests
+  const rows = all<any>(
+    `SELECT start_date, end_date, half_day FROM leave_requests
      WHERE employee_id = ? AND status = 'approved' AND type = 'cuti'
+       AND (leave_type_code IS NULL OR leave_type_code = 'CUTI_TAHUNAN')
        AND start_date >= ? AND start_date <= ?`,
     employeeId, `${year}-01-01`, `${year}-12-31`,
   );
   let used = 0;
-  for (const r of rows) used += daysBetween(r.start_date, r.end_date);
+  for (const r of rows) used += Number(r.half_day) === 1 ? 0.5 : daysBetween(r.start_date, r.end_date);
   return { quota, used, remaining: Math.max(0, quota - used) };
 }

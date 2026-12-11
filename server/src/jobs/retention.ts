@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { UPLOAD_DIR } from "../config.ts";
 import { audit } from "../lib/audit.ts";
 import { cleanupNonces } from "../routes/helpers.ts";
+import { cleanupLivenessChallenges } from "../lib/liveness.ts";
 
 export function runRetentionOnce() {
   cleanupNonces();
+  cleanupLivenessChallenges();
 
   // 1) Hapus bukti scan (thumbnail) yang melewati masa retensi
   const evidenceDays = settingNum("retention_scan_evidence_days") || 60;
@@ -19,6 +21,16 @@ export function runRetentionOnce() {
     const path = join(UPLOAD_DIR, row.evidence_ref);
     try { if (existsSync(path)) unlinkSync(path); } catch { /* abaikan */ }
     run("UPDATE scan_attempts SET evidence_ref = NULL WHERE id = ?", row.id);
+  }
+
+  // 1b) Bukti frame absensi mobile yang melewati masa retensi
+  const oldLogEvidence = all<{ id: number; evidence_ref: string }>(
+    "SELECT id, evidence_ref FROM attendance_logs WHERE evidence_ref IS NOT NULL AND event_time < ?", cutoff,
+  );
+  for (const row of oldLogEvidence) {
+    const path = join(UPLOAD_DIR, row.evidence_ref);
+    try { if (existsSync(path)) unlinkSync(path); } catch { /* abaikan */ }
+    run("UPDATE attendance_logs SET evidence_ref = NULL WHERE id = ?", row.id);
   }
 
   // 2) Template karyawan resign (default 30 hari)
@@ -60,7 +72,7 @@ export function runRetentionOnce() {
   }
 
   // 4) Audit log retensi minimal 1 tahun - tidak dihapus otomatis (NFR-SEC-09)
-  return { evidence_cleaned: old.length, templates_deleted: resigned.length };
+  return { evidence_cleaned: old.length + oldLogEvidence.length, templates_deleted: resigned.length };
 }
 
 export function startRetentionJob(intervalMs = 3600_000) {

@@ -1,10 +1,11 @@
 /** Dashboard real-time & panel anomali (FR-DSH-01/09) + SSE (FR-DSH-01). */
 import { Router, HttpError } from "../lib/http.ts";
 import { all, get, setting } from "../db/index.ts";
-import { employeeScope, requireRole } from "../lib/rbac.ts";
+import { employeeScope, requireRole, requireSuperadmin } from "../lib/rbac.ts";
 import { dailyRecap, scopedEmployees } from "../lib/recap.ts";
 import { localDate, addDays } from "../lib/time.ts";
 import { subscribe, clientCount } from "../lib/events.ts";
+import { fileUrl } from "../lib/files.ts";
 
 export const dashboardRoutes = new Router();
 
@@ -57,7 +58,7 @@ dashboardRoutes.get("/api/dashboard/summary", async (ctx) => {
      FROM employees WHERE status='active'`) ?? { total: 0, enrolled: 0, pending: 0 };
   const pendingApprovals = get<{ n: number }>(
     `SELECT COUNT(*) n FROM leave_requests lr JOIN employees e ON e.id=lr.employee_id
-     WHERE lr.status IN ('pending_l1','pending_hrd') AND ${scope.sql}`,
+     WHERE lr.status IN ('pending_l1','pending_security','pending_hrd') AND ${scope.sql}`,
     ...scope.params)?.n ?? 0;
   const devices = get<any>(
     `SELECT COUNT(*) total, SUM(CASE WHEN last_seen_at >= ? THEN 1 ELSE 0 END) online,
@@ -100,7 +101,7 @@ dashboardRoutes.get("/api/dashboard/summary", async (ctx) => {
       rejected_scans_today: anomalies.rejected_scans ?? 0,
       overrides: anomalies.overrides ?? 0,
     },
-    recent: recent.map((r) => ({ ...r, photo_url: r.photo_ref ? `/uploads/${r.photo_ref}` : null })),
+    recent: recent.map((r) => ({ ...r, photo_url: fileUrl(r.photo_ref) })),
   });
 }, { auth: "user" });
 
@@ -131,7 +132,7 @@ dashboardRoutes.get("/api/dashboard/trend", async (ctx) => {
 }, { auth: "user" });
 
 dashboardRoutes.get("/api/dashboard/anomalies", async (ctx) => {
-  requireRole(ctx.user, ["hrd", "superadmin", "manager"]);
+  requireSuperadmin(ctx.user);
   const scope = employeeScope(ctx.user!, "e");
   const from = ctx.query.get("from") || localDate(new Date(Date.now() - 7 * 86400000), "Asia/Jakarta");
   const to = ctx.query.get("to") || localDate(new Date(), "Asia/Jakarta");
@@ -147,9 +148,9 @@ dashboardRoutes.get("/api/dashboard/anomalies", async (ctx) => {
      ORDER BY al.event_time DESC LIMIT 100`, fromIso, toIso, ...scope.params);
   const failedScans = all<any>(
     `SELECT sa.fail_reason, COUNT(*) count, MAX(sa.event_time) last_at
-     FROM scan_attempts sa LEFT JOIN employees e ON e.id = sa.employee_id
-     WHERE sa.result='rejected' AND sa.event_time BETWEEN ? AND ?
-     GROUP BY sa.fail_reason ORDER BY count DESC`, fromIso, toIso);
+     FROM scan_attempts sa JOIN employees e ON e.id = sa.employee_id
+     WHERE sa.result='rejected' AND sa.event_time BETWEEN ? AND ? AND ${scope.sql}
+     GROUP BY sa.fail_reason ORDER BY count DESC`, fromIso, toIso, ...scope.params);
   const overrides = all<any>(
     `SELECT al.id, e.name AS employee_name, al.type, al.event_time, al.override_reason, u.email AS actor
      FROM attendance_logs al JOIN employees e ON e.id = al.employee_id LEFT JOIN users u ON u.id = al.override_by
@@ -158,8 +159,8 @@ dashboardRoutes.get("/api/dashboard/anomalies", async (ctx) => {
   const repeatOffenders = all<any>(
     `SELECT sa.employee_id, e.name AS employee_name, COUNT(*) failed
      FROM scan_attempts sa JOIN employees e ON e.id = sa.employee_id
-     WHERE sa.result='rejected' AND sa.event_time BETWEEN ? AND ?
-     GROUP BY sa.employee_id HAVING COUNT(*) >= 3 ORDER BY failed DESC LIMIT 20`, fromIso, toIso);
+     WHERE sa.result='rejected' AND sa.event_time BETWEEN ? AND ? AND ${scope.sql}
+     GROUP BY sa.employee_id HAVING COUNT(*) >= 3 ORDER BY failed DESC LIMIT 20`, fromIso, toIso, ...scope.params);
 
   return ctx.json({
     range: { from, to },

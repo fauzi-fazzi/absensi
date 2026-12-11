@@ -3,6 +3,7 @@ import { Router, HttpError, requireFields } from "../lib/http.ts";
 import { all, get, run, setting, settingNum, update } from "../db/index.ts";
 import { randomToken, sha256, decryptEmbedding, embeddingToBase64 } from "../lib/crypto.ts";
 import { audit } from "../lib/audit.ts";
+import { fileUrl } from "../lib/files.ts";
 
 export const kioskRoutes = new Router();
 
@@ -109,7 +110,7 @@ kioskRoutes.get("/api/kiosk/bootstrap", async (ctx) => {
     payload.delta = true;
     payload.employees = changed.map((e) => ({
       id: e.id, nip: e.nip, name: e.name, department_name: e.department_name,
-      photo_url: e.photo_ref ? `/uploads/${e.photo_ref}` : null,
+      photo_url: fileUrl(e.photo_ref),
     }));
     payload.templates = templates
       .filter((t) => changed.some((c) => c.id === t.employee_id))
@@ -117,7 +118,7 @@ kioskRoutes.get("/api/kiosk/bootstrap", async (ctx) => {
         employee_id: t.employee_id,
         name: t.name,
         nip: t.nip,
-        photo_url: t.photo_ref ? `/uploads/${t.photo_ref}` : null,
+        photo_url: fileUrl(t.photo_ref),
         embedding: safeEmbedding(t),
         model_version: t.model_version,
         quality_score: t.quality_score,
@@ -129,13 +130,13 @@ kioskRoutes.get("/api/kiosk/bootstrap", async (ctx) => {
   payload.delta = false;
   payload.employees = employees.map((e) => ({
     id: e.id, nip: e.nip, name: e.name, department_name: e.department_name,
-    photo_url: e.photo_ref ? `/uploads/${e.photo_ref}` : null,
+    photo_url: fileUrl(e.photo_ref),
   }));
   payload.templates = templates.map((t) => ({
     employee_id: t.employee_id,
     name: t.name,
     nip: t.nip,
-    photo_url: t.photo_ref ? `/uploads/${t.photo_ref}` : null,
+    photo_url: fileUrl(t.photo_ref),
     embedding: safeEmbedding(t),
     model_version: t.model_version,
     quality_score: t.quality_score,

@@ -1,5 +1,6 @@
 /** Seed data demo FaceAttend (idempotent; gunakan --force untuk reset). */
 import { get, insert, migrate, run, setSetting, tx } from "./index.ts";
+import { syncMasterData } from "./master-data.ts";
 import { computeStatus, resolveShift } from "../lib/attendance.ts";
 import { encryptEmbedding, l2normalize, sha256 } from "../lib/crypto.ts";
 import { addDays, localDate, zonedTimeToUtc, isWeekend } from "../lib/time.ts";
@@ -31,8 +32,8 @@ export async function seed(force = false) {
     run("PRAGMA defer_foreign_keys = ON");
     for (const table of [
       "audit_logs", "notifications", "refresh_tokens", "used_nonces", "export_jobs", "data_requests",
-      "leave_approvals", "leave_requests", "scan_attempts", "attendance_logs", "device_codes", "devices",
-      "field_assignments", "employee_locations", "shift_assignments", "face_templates", "consents",
+      "leave_approvals", "permits", "leave_requests", "scan_attempts", "attendance_logs", "device_codes", "devices",
+      "field_assignment_requests", "field_assignments", "employee_locations", "shift_assignments", "face_templates", "consents",
       "users", "employees", "shifts", "locations", "departments", "holidays",
     ]) {
       run(`DELETE FROM ${table}`);
@@ -47,8 +48,11 @@ export async function seed(force = false) {
     const deptIds: Record<string, number> = {};
     for (const d of [
       { code: "MKT", name: "Marketing" }, { code: "PRD", name: "Produksi" },
-      { code: "HRD", name: "HRD" }, { code: "IT", name: "IT" },
+      { code: "HRD", name: "HRD" }, { code: "IT", name: "IT" }, { code: "SEC", name: "Security" },
     ]) deptIds[d.code] = insert("departments", d);
+
+    // Jabatan & jenis cuti normatif (sumber: jabatan akg.xls & Cuti Normatif.xls)
+    syncMasterData();
 
     /* ------------------------------- Lokasi -------------------------------- */
     const locIds: Record<string, number> = {};
@@ -64,6 +68,12 @@ export async function seed(force = false) {
       code: "FIELD", name: "Area Tugas Luar (Fleksibel)", address: "-", lat: -6.2, lng: 106.8167,
       radius_m: 5000, policy: "flexible", timezone: TZ,
     });
+    locIds.TLG = insert("locations", {
+      code: "TLG", name: "PT Amarilys Karisma Gemilang Tegal", address: "Tegal, Jawa Tengah",
+      lat: -7.050465, lng: 109.109177, radius_m: 300, policy: "strict", timezone: TZ,
+    });
+    // Lokasi kerja default tiap divisi: karyawan baru otomatis bisa absen.
+    run("UPDATE departments SET default_location_id = ? WHERE default_location_id IS NULL", locIds.TLG);
 
     /* -------------------------------- Shift -------------------------------- */
     const shiftIds: Record<string, number> = {};
@@ -75,7 +85,7 @@ export async function seed(force = false) {
     /* ------------------------------ Karyawan ------------------------------- */
     type EmpSeed = {
       nip: string; name: string; email: string; position: string; dept: string;
-      role: "employee" | "manager" | "hrd" | "superadmin"; manager?: string;
+      role: "employee" | "manager" | "hrd" | "superadmin" | "security"; manager?: string;
       shift: string; locations: string[]; enrolled?: boolean; join_date: string; phone: string;
     };
     const EMPLOYEES: EmpSeed[] = [
@@ -95,6 +105,7 @@ export async function seed(force = false) {
       { nip: "2023002", name: "Nadia Safitri", email: "nadia@demo.local", position: "HRD Staff", dept: "HRD", role: "employee", manager: "2018001", shift: "REGULER", locations: ["HQ"], join_date: "2023-03-13", phone: "0814-4000-001" },
       { nip: "2023003", name: "Yoga Pratama", email: "yoga@demo.local", position: "IT Support", dept: "IT", role: "employee", manager: "2019001", shift: "REGULER", locations: ["HQ"], join_date: "2023-07-03", phone: "0814-4000-002" },
       { nip: "2023004", name: "Citra Amelia", email: "citra@demo.local", position: "Marketing Staff", dept: "MKT", role: "employee", manager: "2020002", shift: "REGULER", locations: ["HQ", "LAPANGAN"], join_date: "2023-09-18", phone: "0814-4000-003" },
+      { nip: "2021004", name: "Joko Susilo", email: "security@demo.local", position: "Petugas Security", dept: "SEC", role: "security", manager: "2020001", shift: "REGULER", locations: ["TLG"], join_date: "2021-05-03", phone: "0812-2000-004" },
     ];
 
     const empIds: Record<string, number> = {};
@@ -112,6 +123,8 @@ export async function seed(force = false) {
     }
     for (const e of EMPLOYEES) {
       for (const loc of e.locations) insert("employee_locations", { employee_id: empIds[e.nip], location_id: locIds[loc] });
+      // Semua karyawan juga boleh absen di kantor Tegal (lokasi perusahaan saat ini).
+      if (!e.locations.includes("TLG")) insert("employee_locations", { employee_id: empIds[e.nip], location_id: locIds.TLG });
       insert("shift_assignments", { employee_id: empIds[e.nip], shift_id: shiftIds[e.shift], effective_from: e.join_date, effective_to: null });
     }
 
@@ -122,6 +135,8 @@ export async function seed(force = false) {
         is_active: 1, last_login_at: null,
       });
     }
+    // Akun Security lama (tanpa karyawan) tidak dibuat lagi: petugas security kini
+    // terdaftar sebagai karyawan biasa + peran security agar tetap bisa absen.
 
     /* --------------------------- Consent & template ------------------------ */
     const enrolledNips = EMPLOYEES.filter((e) => e.enrolled).map((e) => e.nip);
@@ -296,7 +311,7 @@ export async function seed(force = false) {
     });
 
     /* ------------------------- Pengaturan & notifikasi --------------------- */
-    setSetting("company_name", "PT Contoh Sejahtera");
+    setSetting("company_name", "PT Amarilys Karisma Gemilang");
 
     for (const u of [
       { nip: "2018001", title: "5 pengajuan menunggu persetujuan", body: "Terdapat pengajuan izin/cuti/koreksi yang menunggu tindakan Anda.", type: "info", link: "#/leaves" },

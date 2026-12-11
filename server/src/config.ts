@@ -20,6 +20,14 @@ for (const d of [DATA_DIR, UPLOAD_DIR, join(UPLOAD_DIR, "profiles"), join(UPLOAD
 
 type Secrets = { jwtSecret: string; masterKey: string };
 
+const ENV = process.env.NODE_ENV || "development";
+if (ENV === "production" && (!process.env.JWT_SECRET || !process.env.BIOMETRIC_MASTER_KEY)) {
+  throw new Error(
+    "[config] Produksi wajib menyetel JWT_SECRET dan BIOMETRIC_MASTER_KEY dari secret manager. " +
+    "Jangan mengandalkan kunci otomatis di data/.secrets.json.",
+  );
+}
+
 function loadSecrets(): Secrets {
   let stored: Partial<Secrets> = {};
   if (existsSync(SECRET_FILE)) {
@@ -38,7 +46,7 @@ const secrets = loadSecrets();
 export const config = {
   port: Number(process.env.PORT || 8787),
   host: process.env.HOST || "0.0.0.0",
-  env: process.env.NODE_ENV || "development",
+  env: ENV,
   timezone: process.env.APP_TIMEZONE || "Asia/Jakarta",
   jwtSecret: secrets.jwtSecret,
   masterKey: Buffer.from(secrets.masterKey, "base64"),
@@ -59,7 +67,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   gray_zone_low_cosine: "0.85",         // FR-ATT-05 (threshold bawah -> zona abu-abu, wajib scan ulang)
   duplicate_threshold_cosine: "0.94",   // FR-ENR-06
   liveness_threshold: "0.6",            // FR-LIV-05
-  liveness_mode: "passive",             // passive | passive+active (FR-LIV-01/02)
+  liveness_mode: "passive+active",        // passive | passive+active (FR-LIV-01/02)
+  liveness_action: "auto",               // smile | blink | mouth_open | auto (acak per tantangan)
   liveness_second_opinion_rate: "0.05", // FR-LIV-06 sampling server-side
   gps_max_accuracy_m: "50",             // FR-GEO-03
   gps_max_speed_mps: "55",              // deteksi lompatan lokasi tak wajar (FR-GEO-04)
@@ -74,7 +83,18 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   leave_annual_quota: "12",             // FR-LVE-04
   consent_document_version: "v1.0-2026-10",
   kiosk_gray_zone_action: "rescan",     // rescan | pin
-  company_name: "PT Contoh Sejahtera",
+  company_name: "PT Amarilys Karisma Gemilang",
+  company_address: "",
+  public_url: "", // URL publik untuk QR surat (mis. https://absensi.perusahaan.co.id)
   sync_batch_max: "200",
   export_async_row_threshold: "2000",
+  backup_retention_days: "14",
+  role_permissions: "{}", // matriks izin peran (JSON), {} = pakai default
+  allow_attendance_reset: "0", // mode uji; default MATI untuk produksi
+  require_mfa_privileged: "0", // MFA tidak diwajibkan (fitur UI dinonaktifkan)
+  login_max_failures: "5", // lockout login per akun setelah N kegagalan
+  login_lock_minutes: "15", // durasi lockout akun
+  require_liveness_challenge: "1", // mobile wajib token tantangan liveness dari server
+  require_liveness_evidence: "1", // mobile wajib menyertakan bukti frame untuk audit
+  company_code: "AKG", // kode perusahaan untuk nomor surat digital
 };

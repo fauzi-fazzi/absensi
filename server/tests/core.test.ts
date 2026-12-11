@@ -13,9 +13,9 @@ rmSync(TEST_DIR, { recursive: true, force: true });
 mkdirSync(TEST_DIR, { recursive: true });
 
 const dbMod = await import("../src/db/index.ts");
-const { migrate, insert, run, get, db, setting } = dbMod;
+const { migrate, insert, run, get, db, setting, setSetting } = dbMod;
 const attendance = await import("../src/lib/attendance.ts");
-const { computeStatus, assertNoDuplicate, determineType, resolveShift, leaveBalance } = attendance;
+const { computeStatus, assertNoDuplicate, determineType, resolveShift, leaveBalance, alreadyLoggedOnDay, classifyFaceMatch } = attendance;
 const geo = await import("../src/lib/geo.ts");
 const { haversineMeters, validateGeofence, speedAnomaly } = geo;
 const crypto = await import("../src/lib/crypto.ts");
@@ -26,6 +26,14 @@ const { createXlsx } = await import("../src/lib/xlsx.ts");
 const { createPdf } = await import("../src/lib/pdf.ts");
 const { createZip, crc32 } = await import("../src/lib/zip.ts");
 const { employeeScope, canViewEmployee } = await import("../src/lib/rbac.ts");
+const sod = await import("../src/lib/sod.ts");
+const filesMod = await import("../src/lib/files.ts");
+const loginGuard = await import("../src/lib/loginGuard.ts");
+const livenessMod = await import("../src/lib/liveness.ts");
+const permitsLib = await import("../src/lib/permits.ts");
+const payrollLib = await import("../src/lib/payroll.ts");
+const permsMod = await import("../src/lib/permissions.ts");
+const { getPermissionMatrix, hasPermission, PERMISSIONS } = permsMod;
 
 let deptId = 0, empId = 0, emp2Id = 0, managerEmpId = 0, shiftId = 0, locId = 0;
 const TZ = "Asia/Jakarta";
@@ -121,6 +129,24 @@ describe("geofencing (FR-GEO)", () => {
     expect(r.distance_m).toBeGreaterThan(100);
     expect(r.reason).toContain("luar area");
   });
+  test("tanpa penugasan lokasi absensi ditolak (default deny)", () => {
+    const r = validateGeofence(emp2Id, -6.1755, 106.8272, 10);
+    expect(r.ok).toBe(false);
+    expect(r.reason).toContain("Belum ada lokasi");
+  });
+  test("lokasi mana pun yang mencakup posisi diterima (bukan hanya yang terdekat)", () => {
+    const near = insert("locations", { code: "T-NEAR", name: "Lokasi Dekat", lat: -6.1973, lng: 106.85, radius_m: 100, policy: "strict", timezone: TZ });
+    const wide = insert("locations", { code: "T-WIDE", name: "Lokasi Luas", lat: -6.209, lng: 106.85, radius_m: 5000, policy: "strict", timezone: TZ });
+    insert("employee_locations", { employee_id: emp2Id, location_id: near });
+    insert("employee_locations", { employee_id: emp2Id, location_id: wide });
+    // Posisi di luar radius lokasi TERDEKAT, tetapi masih di dalam lokasi lain yang diizinkan.
+    const r = validateGeofence(emp2Id, -6.2, 106.85, 10);
+    expect(r.ok).toBe(true);
+    expect(r.inside).toBe(true);
+    expect(r.location?.id).toBe(wide);
+    run("DELETE FROM employee_locations WHERE employee_id = ?", emp2Id);
+    run("DELETE FROM locations WHERE id IN (?, ?)", near, wide);
+  });
   test("akurasi GPS buruk ditolak (FR-GEO-03)", () => {
     const r = validateGeofence(empId, -6.1755, 106.8272, 120);
     expect(r.ok).toBe(false);
@@ -202,6 +228,23 @@ describe("status kehadiran & shift (FR-ATT-03/07/08)", () => {
   });
   test("check-out tanpa check-in ditolak", () => {
     expect(() => assertNoDuplicate(emp2Id, "out", new Date("2026-10-10T09:00:00Z"))).toThrow();
+  });
+  test("satu absen masuk per hari kerja (cegah scan ganda)", () => {
+    expect(alreadyLoggedOnDay(empId, "2026-10-09", "in")).toBe(true);
+    expect(alreadyLoggedOnDay(empId, "2026-10-09", "out")).toBe(false);
+    expect(alreadyLoggedOnDay(emp2Id, "2026-10-09", "in")).toBe(false);
+  });
+  test("wajah milik karyawan lain ditolak (verifikasi silang 1:N)", () => {
+    // Wajah cocok ke karyawan lain, bukan ke akun yang login
+    expect(classifyFaceMatch(0.42, 0.97, 0.85, 0.90)).toBe("other_employee");
+    // Wajah sendiri lebih mirip daripada kandidat lain
+    expect(classifyFaceMatch(0.96, 0.92, 0.85, 0.90)).toBe("verified");
+    // Tanpa kandidat lain
+    expect(classifyFaceMatch(0.96, null, 0.85, 0.90)).toBe("verified");
+    // Zona abu-abu
+    expect(classifyFaceMatch(0.87, 0.50, 0.85, 0.90)).toBe("gray_zone");
+    // Tidak cocok sama sekali
+    expect(classifyFaceMatch(0.30, 0.40, 0.85, 0.90)).toBe("mismatch");
   });
   test("saldo cuti tahunan (FR-LVE-04)", () => {
     const id = insert("leave_requests", {
@@ -287,5 +330,167 @@ describe("export laporan (FR-DSH-07)", () => {
     expect(text).toContain("Rekap Harian");
     expect(text).toContain("Rina Anggraini");
     expect(text).toContain("startxref");
+  });
+});
+
+describe("lockout login & tantangan liveness", () => {
+  test("akun terkunci setelah batas gagal, lalu pulih setelah dibersihkan", () => {
+    const userId = insert("users", { email: "lock@test.local", password_hash: "x", role: "employee", is_active: 1 });
+    expect(loginGuard.checkLoginLock({ id: userId }).locked).toBe(false);
+    for (let i = 0; i < 4; i++) {
+      expect(loginGuard.registerLoginFailure(userId).locked).toBe(false);
+    }
+    const fifth = loginGuard.registerLoginFailure(userId);
+    expect(fifth.locked).toBe(true);
+    expect(fifth.retryAfterSec).toBeGreaterThan(0);
+    const locked = loginGuard.checkLoginLock(get<any>("SELECT * FROM users WHERE id = ?", userId));
+    expect(locked.locked).toBe(true);
+    loginGuard.clearLoginFailures(userId);
+    expect(loginGuard.checkLoginLock(get<any>("SELECT * FROM users WHERE id = ?", userId)).locked).toBe(false);
+  });
+
+  test("tantangan liveness sekali pakai, milik akun, dan kedaluwarsa", () => {
+    const userId = insert("users", { email: "live@test.local", password_hash: "x", role: "employee", is_active: 1 });
+    const c = livenessMod.createLivenessChallenge({ userId });
+    const first = livenessMod.consumeLivenessChallenge(c.token, { userId });
+    expect(first.ok).toBe(true);
+    if (first.ok) expect(["smile", "blink", "mouth_open"]).toContain(first.action);
+    expect(livenessMod.consumeLivenessChallenge(c.token, { userId }).ok).toBe(false);
+
+    const other = livenessMod.createLivenessChallenge({ userId });
+    expect(livenessMod.consumeLivenessChallenge(other.token, { userId: userId + 999 }).ok).toBe(false);
+
+    const expired = livenessMod.createLivenessChallenge({ userId });
+    run("UPDATE liveness_challenges SET expires_at = ? WHERE id = ?", new Date(Date.now() - 1000).toISOString(), expired.id);
+    expect(livenessMod.consumeLivenessChallenge(expired.token, { userId }).ok).toBe(false);
+  });
+});
+
+describe("surat digital bertoken", () => {
+  test("permit memiliki token verifikasi acak dan dapat dicari", () => {
+    const leaveId = insert("leave_requests", {
+      employee_id: empId, type: "izin", start_date: "2026-11-02", end_date: "2026-11-02",
+      reason: "Uji token surat", status: "approved",
+    });
+    const permit = permitsLib.issuePermitForLeave(get<any>("SELECT * FROM leave_requests WHERE id = ?", leaveId), null);
+    expect(permit.qr_token).toBeTruthy();
+    expect(String(permit.qr_token).length).toBeGreaterThan(10);
+    const found = get<any>("SELECT * FROM permits WHERE qr_token = ?", permit.qr_token);
+    expect(found?.code).toBe(permit.code);
+    expect(get("SELECT id FROM permits WHERE qr_token = ?", "token-palsu")).toBeFalsy();
+  });
+});
+
+describe("keamanan berkas upload", () => {  test("URL bertanda tangan valid, kedaluwarsa, dan tidak bisa dipindah berkas", () => {
+    const url = filesMod.fileUrl("profiles/5.jpg", 3600);
+    expect(url).toBeTruthy();
+    const parsed = new URL(url!, "http://localhost");
+    expect(parsed.pathname).toBe("/uploads/profiles/5.jpg");
+    const exp = parsed.searchParams.get("e");
+    const sig = parsed.searchParams.get("s");
+    expect(filesMod.verifyFileUrl(parsed.pathname, exp, sig)).toBe(true);
+    expect(filesMod.verifyFileUrl(parsed.pathname, "1000", sig)).toBe(false);
+    expect(filesMod.verifyFileUrl("/uploads/profiles/other.jpg", exp, sig)).toBe(false);
+    expect(filesMod.verifyFileUrl(parsed.pathname, exp, "palsu")).toBe(false);
+  });
+  test("ref kosong tidak menghasilkan URL", () => {
+    expect(filesMod.fileUrl(null)).toBeNull();
+    expect(filesMod.fileUrl("")).toBeNull();
+  });
+});
+
+describe("kunci periode payroll", () => {
+  test("bulan terkunci memblokir tanggal di dalamnya dan bisa dibuka", () => {
+    const userId = insert("users", { email: "payroll@test.local", password_hash: "x", role: "hrd", is_active: 1 });
+    expect(payrollLib.isPayrollLocked("2026-11-15")).toBe(false);
+    payrollLib.lockPayroll("2026-11", userId, "Tutup buku November");
+    expect(payrollLib.isPayrollLocked("2026-11-01")).toBe(true);
+    expect(payrollLib.isPayrollLocked("2026-11-30")).toBe(true);
+    expect(payrollLib.isPayrollLocked("2026-12-01")).toBe(false);
+    expect(payrollLib.payrollLockState("2026-11").locked).toBe(true);
+    payrollLib.unlockPayroll("2026-11", userId, "Revisi gaji");
+    expect(payrollLib.isPayrollLocked("2026-11-15")).toBe(false);
+    expect(payrollLib.payrollLockState("2026-11").locked).toBe(false);
+  });
+});
+
+describe("pemisahan tugas HRD (anti-kecurangan)", () => {
+  const mkUser = (role: any, employeeId: number | null) => ({ id: 1, email: `${role}@test`, role, employeeId, name: role });
+  const auditCount = () => get<{ n: number }>("SELECT COUNT(*) n FROM audit_logs WHERE action = 'sod.self_action_denied'")?.n ?? 0;
+
+  test("deteksi aksi atas diri sendiri", () => {
+    expect(sod.isSelfAction(mkUser("hrd", empId), empId)).toBe(true);
+    expect(sod.isSelfAction(mkUser("hrd", empId), emp2Id)).toBe(false);
+    expect(sod.isSelfAction(mkUser("hrd", null), empId)).toBe(false);
+  });
+
+  test("HRD ditolak saat menyetujui pengajuan sendiri", () => {
+    const before = auditCount();
+    expect(() => sod.guardSelfAction(mkUser("hrd", empId), empId, "menyetujui pengajuan")).toThrow(/Pemisahan tugas/);
+    expect(auditCount()).toBe(before + 1);
+  });
+
+  test("HRD tetap boleh bertindak untuk karyawan lain", () => {
+    expect(() => sod.guardSelfAction(mkUser("hrd", empId), emp2Id, "override absensi")).not.toThrow();
+  });
+
+  test("Super Admin dikecualikan agar sistem tidak terkunci", () => {
+    expect(() => sod.guardSelfAction(mkUser("superadmin", empId), empId, "override absensi")).not.toThrow();
+  });
+
+  test("atasan/manager tidak boleh mengajukan atas nama orang lain", () => {
+    const user = mkUser("manager", managerEmpId);
+    expect(sod.canActForEmployee(user, empId)).toBe(false);
+    expect(sod.canActForEmployee(mkUser("hrd", empId), emp2Id)).toBe(true);
+    expect(sod.canActForEmployee(mkUser("hrd", empId), empId)).toBe(true);
+  });
+});
+
+describe("fitur khusus Super Admin", () => {
+  const superOnly = ["anomalies", "audit", "devices", "enrollment", "enrollment_review"];
+  const mk = (role: any) => ({ id: 1, email: `${role}@test`, role, employeeId: null, name: role });
+
+  test("HRD & atasan tidak memiliki fitur investigasi", () => {
+    const matrix = getPermissionMatrix();
+    for (const key of superOnly) {
+      expect(matrix.hrd).not.toContain(key);
+      expect(matrix.manager).not.toContain(key);
+      expect(matrix.superadmin).toContain(key);
+      expect(hasPermission(mk("hrd"), key)).toBe(false);
+      expect(hasPermission(mk("manager"), key)).toBe(false);
+      expect(hasPermission(mk("superadmin"), key)).toBe(true);
+    }
+  });
+
+  test("matriks izin tidak dapat memberikan fitur investigasi ke HRD", () => {
+    const prev = setting("role_permissions");
+    try {
+      const allKeys = PERMISSIONS.map((p) => p.key);
+      setSetting("role_permissions", JSON.stringify({ hrd: allKeys, manager: allKeys }));
+      const matrix = getPermissionMatrix();
+      for (const key of superOnly) {
+        expect(matrix.hrd).not.toContain(key);
+        expect(matrix.manager).not.toContain(key);
+      }
+    } finally {
+      setSetting("role_permissions", prev);
+    }
+  });
+
+  test("self-enrollment tetap tersedia untuk semua peran", () => {
+    const matrix = getPermissionMatrix();
+    for (const role of ["employee", "manager", "hrd", "superadmin"] as const) {
+      expect(matrix[role]).toContain("enrollment_self");
+    }
+    expect(matrix.hrd).not.toContain("enrollment");
+    expect(matrix.superadmin).toContain("enrollment");
+  });
+
+  test("security dapat absen & mengajukan izin seperti karyawan", () => {
+    const matrix = getPermissionMatrix();
+    for (const key of ["attend", "my_history", "my_leave", "gate", "leaves_approval"]) {
+      expect(matrix.security).toContain(key);
+    }
+    expect(hasPermission({ id: 9, email: "sec@test", role: "security", employeeId: emp2Id, name: "Security" }, "attend")).toBe(true);
   });
 });

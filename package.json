@@ -12,10 +12,20 @@
     "build": "bun run --cwd web build",
     "start": "bun run --cwd server start",
     "test": "bun test server/tests",
+    "e2e": "bun server/tests/e2e.ts",
+    "test:all": "bun scripts/test-all.ts",
+    "import:legacy": "bun scripts/import-legacy.ts",
     "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@types/bun": "^1.1.14",
+    "@types/pdfkit": "^0.17.7",
+    "@types/qrcode": "^1.5.6",
     "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "pdf-parse": "^2.4.5",
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4"
   }
 }

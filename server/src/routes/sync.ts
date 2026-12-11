@@ -7,6 +7,7 @@ import { audit } from "../lib/audit.ts";
 import { publish } from "../lib/events.ts";
 import { localDate } from "../lib/time.ts";
 import { getEmployeeOr404, logScanAttempt, notifyManagement } from "./helpers.ts";
+import { isPayrollLocked } from "../lib/payroll.ts";
 
 export const syncRoutes = new Router();
 
@@ -50,7 +51,7 @@ syncRoutes.post("/api/sync/attendance", async (ctx) => {
     const employee = get<any>("SELECT id, name, status, enrollment_status FROM employees WHERE id = ?", employeeId);
     if (!employee) { respond({ ok: false, reason: "employee_not_found" }); continue; }
     if (employee.status !== "active") {
-      logScanAttempt({ deviceId: device.deviceId, employeeId, result: "rejected", failReason: "inactive_employee_offline", eventTime: log.event_time });
+      logScanAttempt({ deviceId: device.deviceId, employeeId, result: "rejected", failReason: "inactive_employee_offline", eventTime: log.event_time, lat: log.lat ?? null, lng: log.lng ?? null, gpsAccuracy: log.gps_accuracy ?? null });
       respond({ ok: false, reason: "inactive_employee" }); continue;
     }
 
@@ -78,6 +79,10 @@ syncRoutes.post("/api/sync/attendance", async (ctx) => {
     const workDate = type === "in" ? localDate(eventTime, tz) : (get<any>(
       `SELECT work_date FROM attendance_logs WHERE employee_id = ? AND type='in' AND event_time <= ? ORDER BY event_time DESC LIMIT 1`,
       employeeId, eventTime.toISOString())?.work_date ?? localDate(eventTime, tz));
+    if (isPayrollLocked(workDate)) {
+      respond({ ok: false, reason: "payroll_locked" });
+      continue;
+    }
     let status = st.status;
     let notes = `flags:${flags.join(",")}${st.note ? ` | ${st.note}` : ""}`;
     if (flags.length && !["leave", "holiday"].includes(status)) status = "pending_review";

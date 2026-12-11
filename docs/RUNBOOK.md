@@ -6,10 +6,26 @@
 # Prasyarat: Bun >= 1.1
 bun install
 bun run build            # build web ke web/dist
+NODE_ENV=production \
 BIOMETRIC_MASTER_KEY=$(openssl rand -base64 32) \
 JWT_SECRET=$(openssl rand -base64 48) \
+BOOTSTRAP_ADMIN_EMAIL=admin@perusahaan.co.id \
+BOOTSTRAP_ADMIN_PASSWORD='password-kuat-minimal-12-karakter' \
 PORT=8787 bun run start
 ```
+
+Catatan produksi:
+- Seed demo **tidak** berjalan; Super Admin pertama dibuat dari `BOOTSTRAP_ADMIN_*` saat database kosong.
+- Panel akun demo hilang dari build produksi.
+- MFA dinonaktifkan dari antarmuka (backend tetap ada, tidak diwajibkan).
+- Login terkunci sementara setelah beberapa kegagalan (Pengaturan → Keamanan Akun).
+- Scan mobile memakai tantangan liveness sekali pakai dari server.
+- Berkas upload hanya dapat diakses lewat URL bertanda tangan (kedaluwarsa 24 jam).
+- Surat digital diunduh sebagai PDF ber-QR; set `APP_PUBLIC_URL` ke domain publik.
+- CORS hanya same-origin; set `ALLOWED_ORIGINS` bila API dipakai lintas domain.
+- Di belakang reverse proxy, set `TRUST_PROXY=1`.
+- Jika ada akun `@demo.local` di database produksi, server menulis peringatan di log — hapus/nonaktifkan.
+- Uji pra-rilis: `bun run e2e` (server terisolasi, tanpa mengganggu data produksi).
 
 Produksi:
 - Letakkan di belakang reverse proxy TLS (Nginx/Caddy) → wajib HTTPS untuk kamera & geolokasi.
@@ -21,14 +37,23 @@ Produksi:
 
 RPO ≤ 24 jam, RTO ≤ 4 jam.
 
+Backup database berjalan otomatis:
+- Job backup pertama **1 menit setelah server start**, lalu setiap **24 jam**.
+- File: `data/backups/faceattend-YYYY-MM-DD.db` (SQLite `VACUUM INTO`, konsisten).
+- Retensi: `backup_retention_days` (default 14 hari), diatur di Pengaturan.
+- **Uploads tidak ikut** di backup otomatis — backup `data/uploads` secara terpisah.
+
 ```bash
-# Backup konsisten (SQLite WAL)
-sqlite3 data/faceattend.db ".backup 'backup/faceattend-$(date +%F).db'"   # atau: hentikan server lalu salin data/
+# Backup manual (database)
+sqlite3 data/faceattend.db ".backup 'backup/faceattend-$(date +%F).db'"
+# atau jalankan job: lihat data/backups/
 tar czf backup/uploads-$(date +%F).tgz data/uploads
 ```
 
-Restore: hentikan server → ganti `data/faceattend.db` + `data/uploads` → start → verifikasi `GET /api/dashboard/summary` (login HRD).
+Restore: hentikan server → ganti `data/faceattend.db` + `data/uploads` → start → verifikasi `GET /api/health` dan login HRD.
 Uji restore berkala di staging (checklist go-live PRD §9.2).
+
+Health check: `GET /api/health` → `{ status, database, uptime_sec, pending_exports, last_backup_at }`.
 
 ## 3. Retensi Otomatis
 
@@ -106,7 +131,7 @@ Menu: **Pengaturan → Zona Berbahaya → Reset Semua Data**.
 
 Dua mode:
 - **Isi ulang dengan data demo** — seluruh data dihapus lalu diisi 16 karyawan contoh, shift, lokasi, riwayat absensi. Login demo dipulihkan (`superadmin@demo.local / demo1234`).
-- **Kosongkan tanpa data demo** — mulai dari nol untuk go-live. Akun Super Admin yang melakukan reset **dipertahankan** (beserta MFA) agar tidak terkunci.
+- **Kosongkan tanpa data demo** - mulai dari nol untuk go-live. Akun Super Admin yang melakukan reset **dipertahankan** agar tidak terkunci.
 
 Yang dihapus: karyawan & akun, absensi, log scan, template wajah & consent, perangkat kiosk, shift, lokasi, izin/cuti, notifikasi, export, data request, dan file upload. Pengaturan kembali ke default.
 Yang **dipertahankan**: `audit_logs` (append-only, tercatat `system.reset_data_started` & `system.reset_data_completed`), `data/.secrets.json` (kunci JWT/enkripsi).

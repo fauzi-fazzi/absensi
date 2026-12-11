@@ -1,7 +1,7 @@
 /** Router HTTP minimalis + error handling + helper request/response. */
-export type Role = "employee" | "manager" | "hrd" | "superadmin";
+export type Role = "employee" | "security" | "manager" | "hrd" | "superadmin";
 
-export type AuthUser = { id: number; email: string; role: Role; employeeId: number | null; name: string };
+export type AuthUser = { id: number; email: string; role: Role; employeeId: number | null; name: string; mfaPending?: boolean };
 export type DeviceAuth = { deviceId: number; name: string; locationId: number | null; type: string };
 
 export class HttpError extends Error {
@@ -60,7 +60,6 @@ export class Router {
     let methodMismatch = false;
     for (const route of this.routes) {
       if (route.segments.length !== segs.length) continue;
-      if (route.method !== method) { methodMismatch = true; continue; }
       const params: Record<string, string> = {};
       let ok = true;
       for (let i = 0; i < segs.length; i++) {
@@ -68,7 +67,9 @@ export class Router {
         if (pat.startsWith(":")) params[pat.slice(1)] = decodeURIComponent(segs[i]);
         else if (pat !== segs[i]) { ok = false; break; }
       }
-      if (ok) return { route, params };
+      if (!ok) continue;
+      if (route.method !== method) { methodMismatch = true; continue; }
+      return { route, params };
     }
     return methodMismatch ? { route: { method, segments: [], handler: () => { throw new HttpError(405, "Method tidak diizinkan", "method_not_allowed"); }, opts: {} }, params: {} } : null;
   }
@@ -103,7 +104,10 @@ export function paginate(query: URLSearchParams, defaults = { page: 1, limit: 25
 }
 
 export function clientIp(req: Request, server?: any): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim();
+  // Hanya percayai X-Forwarded-For bila memang berjalan di belakang reverse proxy.
+  if (process.env.TRUST_PROXY === "1") {
+    const fwd = req.headers.get("x-forwarded-for");
+    if (fwd) return fwd.split(",")[0].trim();
+  }
   try { return server?.requestIP?.(req)?.address ?? "127.0.0.1"; } catch { return "127.0.0.1"; }
 }

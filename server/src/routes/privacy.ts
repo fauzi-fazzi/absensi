@@ -3,6 +3,7 @@ import { Router, HttpError, requireFields } from "../lib/http.ts";
 import { all, get, insert, run, tx, update } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { requireRole } from "../lib/rbac.ts";
+import { guardSelfAction } from "../lib/sod.ts";
 import { notifyEmployee } from "./helpers.ts";
 
 export const privacyRoutes = new Router();
@@ -33,6 +34,7 @@ privacyRoutes.post("/api/privacy/requests/:id/process", async (ctx) => {
   const id = Number(ctx.params.id);
   const req = get<any>("SELECT * FROM data_requests WHERE id = ?", id);
   if (!req) throw new HttpError(404, "Permintaan tidak ditemukan", "not_found");
+  guardSelfAction(ctx.user!, req.employee_id, "memproses permintaan data pribadi sendiri", ctx.ip);
   const body = await ctx.body();
   requireFields(body, ["status"]);
   if (!["processing", "done", "rejected"].includes(body.status)) throw new HttpError(422, "Status tidak valid.", "validation_error");

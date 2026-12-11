@@ -3,8 +3,10 @@ import { Router, HttpError, requireFields } from "../lib/http.ts";
 import { all, get, insert, run, settingNum, setting, tx, update } from "../db/index.ts";
 import { audit } from "../lib/audit.ts";
 import { decryptEmbedding, encryptEmbedding, l2normalize } from "../lib/crypto.ts";
-import { employeeBrief, getEmployeeOr404, matchTemplates, parseEmbedding, saveProfilePhoto, saveReviewThumb, notifyManagement } from "./helpers.ts";
-import { canViewEmployee, requireRole } from "../lib/rbac.ts";
+import { employeeBrief, getEmployeeOr404, matchTemplates, parseEmbedding, saveProfilePhoto, saveReviewThumb, notifyManagement, notifyUser, invalidateTemplateCache } from "./helpers.ts";
+import { canViewEmployee, requireRole, requireSuperadmin } from "../lib/rbac.ts";
+import { guardSelfAction } from "../lib/sod.ts";
+import { fileUrl } from "../lib/files.ts";
 import { config, UPLOAD_DIR } from "../config.ts";
 import { publish } from "../lib/events.ts";
 import { unlinkSync } from "node:fs";
@@ -47,7 +49,7 @@ enrollmentRoutes.post("/api/enrollment/consent", async (ctx) => {
   const body = await ctx.body();
   requireFields(body, ["employee_id", "document_version", "approved"]);
   const employeeId = Number(body.employee_id);
-  if (ctx.user!.role === "employee" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Tidak dapat memberikan consent untuk karyawan lain.", "forbidden");
+  if (ctx.user!.role !== "superadmin" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Tidak dapat memberikan consent untuk karyawan lain.", "forbidden");
   getEmployeeOr404(employeeId);
   if (body.approved !== true) {
     audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "consent.declined", objectType: "employee", objectId: employeeId, ip: ctx.ip });
@@ -72,6 +74,7 @@ function activeConsent(employeeId: number) {
 
 enrollmentRoutes.get("/api/enrollment/status/:employeeId", async (ctx) => {
   const employeeId = Number(ctx.params.employeeId);
+  if (ctx.user!.role !== "superadmin" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Akses ditolak", "forbidden");
   if (!canViewEmployee(ctx.user!, employeeId)) throw new HttpError(403, "Akses ditolak", "forbidden");
   const employee = getEmployeeOr404(employeeId);
   const consent = activeConsent(employeeId);
@@ -79,26 +82,27 @@ enrollmentRoutes.get("/api/enrollment/status/:employeeId", async (ctx) => {
     "SELECT id, model_version, quality_score, is_active, created_at, deactivated_at, review_thumb_ref, dup_candidate_id, dup_score FROM face_templates WHERE employee_id = ? ORDER BY created_at DESC", employeeId,
   );
   const held = templates.filter((t) => !t.is_active);
-  const faceView = employee.photo_ref ? `/uploads/${employee.photo_ref}` : (templates.find((t) => t.is_active && t.review_thumb_ref)?.review_thumb_ref ? `/uploads/${templates.find((t) => t.is_active && t.review_thumb_ref)!.review_thumb_ref}` : null);
+  const faceView = fileUrl(employee.photo_ref)
+    ?? fileUrl(templates.find((t) => t.is_active && t.review_thumb_ref)?.review_thumb_ref);
   return ctx.json({
     employee: employeeBrief(employee),
     consent: consent ? { id: consent.id, version: consent.document_version, approved_at: consent.approved_at } : null,
     templates: templates.map((t) => ({
       ...t,
       embedding_available: false,
-      review_thumb_url: t.review_thumb_ref ? `/uploads/${t.review_thumb_ref}` : null,
+      review_thumb_url: fileUrl(t.review_thumb_ref),
     })),
     face_view_url: faceView,
     held_for_review: held.length,
     can_enroll: !!consent && employee.status === "active",
   });
-}, { auth: "user", roles: ["hrd", "superadmin", "manager", "employee"] });
+}, { auth: "user", roles: ["hrd", "superadmin", "manager", "employee", "security"] });
 
 enrollmentRoutes.post("/api/enrollment/templates", async (ctx) => {
   const body = await ctx.body();
   requireFields(body, ["employee_id", "embeddings"]);
   const employeeId = Number(body.employee_id);
-  if (ctx.user!.role === "employee" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Hanya dapat mendaftarkan wajah sendiri", "forbidden");
+  if (ctx.user!.role !== "superadmin" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Hanya dapat mendaftarkan wajah sendiri", "forbidden");
   const employee = getEmployeeOr404(employeeId);
   if (employee.status !== "active") throw new HttpError(422, "Karyawan tidak aktif.", "inactive_employee");
 
@@ -151,12 +155,19 @@ enrollmentRoutes.post("/api/enrollment/templates", async (ctx) => {
         return out;
       });
       audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.duplicate_held", objectType: "employee", objectId: employeeId, detail: { templates: heldIds.length, candidate: top.employee_id, score: Number(top.score.toFixed(4)) }, ip: ctx.ip });
-      notifyManagement(employeeId, "Enrollment ditahan: kemungkinan duplikat", `Template wajah baru mirip dengan karyawan lain (${masked}, skor ${(top.score * 100).toFixed(1)}%). Perlu review HRD.`, "warning", "#/enrollment-review");
+      invalidateTemplateCache();
+      notifyManagement(employeeId, "Enrollment ditahan: kemungkinan duplikat", `Template wajah baru mirip dengan karyawan lain (${masked}, skor ${(top.score * 100).toFixed(1)}%). Perlu review Super Admin.`, "warning", "#/enrollment-review");
+      // Review duplikat hanya dapat diputuskan Super Admin.
+      for (const u of all<{ id: number }>("SELECT id FROM users WHERE role = 'superadmin' AND is_active = 1")) {
+        notifyUser(u.id, "Enrollment ditahan: kemungkinan duplikat",
+          `${employee.name} (${employee.nip}) mirip dengan ${masked} (skor ${(top.score * 100).toFixed(1)}%). Menunggu review Anda.`,
+          "warning", "#/enrollment-review");
+      }
       return ctx.json({
         status: "held",
         reason: "duplicate_suspected",
         candidate: { name: masked, employee_id: top.employee_id, score: top.score },
-        message: "Kemiripan wajah dengan karyawan lain terdeteksi. Enrollment ditahan untuk review HRD.",
+        message: "Kemiripan wajah dengan karyawan lain terdeteksi. Enrollment ditahan untuk review Super Admin.",
       }, 202);
     }
   }
@@ -186,22 +197,24 @@ enrollmentRoutes.post("/api/enrollment/templates", async (ctx) => {
   let photoRef: string | null = null;
   if (body.profile_photo && body.photo_consent === true) photoRef = saveProfilePhoto(employeeId, body.profile_photo);
 
-  audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.completed", objectType: "employee", objectId: employeeId, detail: { templates: txResult.length, avg_quality: Number(avgQuality.toFixed(1)), model_version: body.model_version ?? config.modelVersion, photo_saved: !!photoRef, consent_id: consent.id }, ip: ctx.ip });
+  audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.completed", objectType: "employee", objectId: employeeId, detail: { templates: txResult.length, avg_quality: Number(avgQuality.toFixed(1)), model_version: body.model_version ?? config.modelVersion, photo_saved: !!photoRef, consent_id: consent.id, source: body.source === "video_batch" ? "video_batch" : "live" }, ip: ctx.ip });
+  invalidateTemplateCache();
   publish("enrollment", { employee_id: employeeId, name: employee.name, action: "enrolled" }, ["kiosk", "admin"]);
 
   return ctx.json({
     status: "enrolled",
     templates: txResult.length,
     quality_score: Number(avgQuality.toFixed(1)),
-    profile_photo_url: photoRef ? `/uploads/${photoRef}` : null,
+    profile_photo_url: fileUrl(photoRef),
     message: `Enrollment berhasil. ${txResult.length} template tersimpan (rata-rata kualitas ${avgQuality.toFixed(0)}/100).`,
   }, 201);
 }, { auth: "user", rate: 30 });
 
 /** Review HRD untuk enrollment yang ditahan karena duplikat (FR-ENR-06). */
 enrollmentRoutes.post("/api/enrollment/review/:employeeId", async (ctx) => {
-  requireRole(ctx.user, ["hrd", "superadmin"]);
+  requireSuperadmin(ctx.user);
   const employeeId = Number(ctx.params.employeeId);
+  guardSelfAction(ctx.user!, employeeId, "memproses review enrollment wajah", ctx.ip);
   const body = await ctx.body();
   requireFields(body, ["decision"]);
   const held = all<any>("SELECT id, review_thumb_ref FROM face_templates WHERE employee_id = ? AND is_active = 0 AND deactivated_at IS NULL", employeeId);
@@ -216,6 +229,7 @@ enrollmentRoutes.post("/api/enrollment/review/:employeeId", async (ctx) => {
       update("employees", employeeId, { enrollment_status: "enrolled", updated_at: new Date().toISOString() });
     });
     audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.review_approved", objectType: "employee", objectId: employeeId, detail: { templates: held.length, comment: body.comment ?? null }, ip: ctx.ip });
+    invalidateTemplateCache();
     return ctx.json({ ok: true, status: "enrolled" });
   }
   // reject
@@ -225,12 +239,13 @@ enrollmentRoutes.post("/api/enrollment/review/:employeeId", async (ctx) => {
     update("employees", employeeId, { enrollment_status: activeCount ? "enrolled" : "not_enrolled", updated_at: new Date().toISOString() });
   });
   audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "enrollment.review_rejected", objectType: "employee", objectId: employeeId, detail: { comment: body.comment ?? null }, ip: ctx.ip });
+  invalidateTemplateCache();
   return ctx.json({ ok: true, status: "rejected" });
 }, { auth: "user" });
 
 /** Daftar template tertahan untuk review, lengkap dengan perbandingan visual kandidat (FR-ENR-06). */
 enrollmentRoutes.get("/api/enrollment/review", async (ctx) => {
-  requireRole(ctx.user, ["hrd", "superadmin"]);
+  requireSuperadmin(ctx.user);
   const rows = all<any>(
     `SELECT e.id employee_id, e.nip, e.name, e.photo_ref, COUNT(ft.id) held_count, MAX(ft.created_at) last_at,
             MAX(ft.review_thumb_ref) thumb_ref, MAX(ft.dup_candidate_id) candidate_id, MAX(ft.dup_score) dup_score
@@ -252,14 +267,14 @@ enrollmentRoutes.get("/api/enrollment/review", async (ctx) => {
           nip: c.nip,
           name: c.name,
           score: r.dup_score ?? null,
-          face_url: c.photo_ref ? `/uploads/${c.photo_ref}` : (cThumb?.review_thumb_ref ? `/uploads/${cThumb.review_thumb_ref}` : null),
+          face_url: fileUrl(c.photo_ref) ?? fileUrl(cThumb?.review_thumb_ref),
         };
       }
     }
     return {
       ...r,
-      photo_url: r.photo_ref ? `/uploads/${r.photo_ref}` : null,
-      thumb_url: r.thumb_ref ? `/uploads/${r.thumb_ref}` : (r.photo_ref ? `/uploads/${r.photo_ref}` : null),
+      photo_url: fileUrl(r.photo_ref),
+      thumb_url: fileUrl(r.thumb_ref) ?? fileUrl(r.photo_ref),
       candidate,
     };
   });
@@ -270,6 +285,7 @@ enrollmentRoutes.get("/api/enrollment/review", async (ctx) => {
 enrollmentRoutes.delete("/api/enrollment/templates/:employeeId", async (ctx) => {
   requireRole(ctx.user, ["hrd", "superadmin"]);
   const employeeId = Number(ctx.params.employeeId);
+  guardSelfAction(ctx.user!, employeeId, "menghapus/menonaktifkan template wajah", ctx.ip);
   const mode = ctx.query.get("mode") === "deactivate" ? "deactivate" : "delete";
   const thumbs = all<any>("SELECT DISTINCT review_thumb_ref FROM face_templates WHERE employee_id = ? AND review_thumb_ref IS NOT NULL", employeeId).map((r) => r.review_thumb_ref);
   const count = get<{ n: number }>("SELECT COUNT(*) n FROM face_templates WHERE employee_id = ?", employeeId)?.n ?? 0;
@@ -285,13 +301,16 @@ enrollmentRoutes.delete("/api/enrollment/templates/:employeeId", async (ctx) => 
     update("employees", employeeId, { enrollment_status: "not_enrolled", updated_at: new Date().toISOString() });
   }
   audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: mode === "delete" ? "enrollment.template_deleted" : "enrollment.template_deactivated", objectType: "employee", objectId: employeeId, detail: { templates: count }, ip: ctx.ip });
+  invalidateTemplateCache();
   publish("enrollment", { employee_id: employeeId, action: "removed" }, ["kiosk", "admin"]);
   return ctx.json({ ok: true, mode, templates: count });
 }, { auth: "user" });
 
 /** Metadata template (tanpa embedding - NFR-SEC-04). */
 enrollmentRoutes.get("/api/enrollment/templates/:employeeId", async (ctx) => {
-  if (!canViewEmployee(ctx.user!, Number(ctx.params.employeeId))) throw new HttpError(403, "Akses ditolak", "forbidden");
+  const employeeId = Number(ctx.params.employeeId);
+  if (ctx.user!.role !== "superadmin" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Akses ditolak", "forbidden");
+  if (!canViewEmployee(ctx.user!, employeeId)) throw new HttpError(403, "Akses ditolak", "forbidden");
   const rows = all<any>(
     `SELECT ft.id, ft.model_version, ft.quality_score, ft.is_active, ft.created_at, ft.deactivated_at, ft.review_thumb_ref,
             c.document_version, c.approved_at
@@ -299,7 +318,7 @@ enrollmentRoutes.get("/api/enrollment/templates/:employeeId", async (ctx) => {
      WHERE ft.employee_id = ? ORDER BY ft.created_at DESC`,
     Number(ctx.params.employeeId),
   );
-  return ctx.json({ items: rows.map((r) => ({ ...r, review_thumb_url: r.review_thumb_ref ? `/uploads/${r.review_thumb_ref}` : null })) });
+  return ctx.json({ items: rows.map((r) => ({ ...r, review_thumb_url: fileUrl(r.review_thumb_ref) })) });
 }, { auth: "user" });
 
 /** Cabut consent (hak subjek data - US-E06/E09). */
@@ -307,7 +326,7 @@ enrollmentRoutes.post("/api/enrollment/consent/revoke", async (ctx) => {
   const body = await ctx.body();
   requireFields(body, ["employee_id"]);
   const employeeId = Number(body.employee_id);
-  if (ctx.user!.role === "employee" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Akses ditolak", "forbidden");
+  if (ctx.user!.role !== "superadmin" && ctx.user!.employeeId !== employeeId) throw new HttpError(403, "Akses ditolak", "forbidden");
   const consent = activeConsent(employeeId);
   if (!consent) throw new HttpError(404, "Tidak ada consent aktif.", "not_found");
   tx(() => {
@@ -316,5 +335,6 @@ enrollmentRoutes.post("/api/enrollment/consent/revoke", async (ctx) => {
     update("employees", employeeId, { enrollment_status: "not_enrolled", updated_at: new Date().toISOString() });
   });
   audit({ actorUserId: ctx.user!.id, actorName: ctx.user!.name, action: "consent.revoked", objectType: "employee", objectId: employeeId, ip: ctx.ip });
+  invalidateTemplateCache();
   return ctx.json({ ok: true, message: "Consent dicabut dan template wajah dinonaktifkan. HRD akan menawarkan alternatif absensi." });
 }, { auth: "user" });

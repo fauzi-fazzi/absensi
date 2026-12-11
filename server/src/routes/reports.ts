@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { UPLOAD_DIR } from "../config.ts";
 import { localDate, eachDate, formatDuration, monthRange } from "../lib/time.ts";
 import { notifyUser } from "./helpers.ts";
+import { fileUrl } from "../lib/files.ts";
 
 export const reportRoutes = new Router();
 
@@ -43,15 +44,47 @@ function visibleEmployees(ctx: any, filters: { department_id: number | null; loc
 
 function buildDaily(ctx: any): Bundle {
   const tz = setting("company_timezone") || "Asia/Jakarta";
-  const date = ctx.query.get("date") || localDate(new Date(), tz);
+  const from = ctx.query.get("from") || ctx.query.get("date") || localDate(new Date(), tz);
+  const to = ctx.query.get("to") || from;
+  if (to < from) throw new HttpError(422, "Tanggal akhir harus setelah tanggal mulai.", "validation_error");
   const employees = visibleEmployees(ctx, resolveScope(ctx));
-  const rows = dailyRecap(employees, date).map((r) => ({
+  const dates = eachDate(from, to, 92);
+  const decorate = (r: any) => ({
     ...r,
     status_label: STATUS_LABEL[r.status] ?? r.status,
     late_label: r.late_minutes ? `${r.late_minutes} mnt` : "-",
     overtime_label: r.overtime_minutes ? `${r.overtime_minutes} mnt` : "-",
     work_label: fmtMin(r.work_minutes),
-  }));
+  });
+
+  // Rentang lebih dari satu hari: tampilkan per tanggal agar bisa diunduh kustom.
+  if (dates.length > 1) {
+    const rows: any[] = [];
+    for (const d of dates) {
+      for (const r of dailyRecap(employees, d)) rows.push(decorate({ date: d, ...r }));
+    }
+    return {
+      key: "daily", title: "Rekap Kehadiran", subtitle: `Periode ${from} s/d ${to}`,
+      meta: [`Total baris: ${rows.length}`, `Karyawan: ${employees.length}`, `Dibuat: ${new Date().toISOString()}`, `Perusahaan: ${setting("company_name")}`],
+      columns: [
+        { header: "NIP", key: "nip", width: 65 },
+        { header: "Nama", key: "name", width: 130 },
+        { header: "Departemen", key: "department", width: 95 },
+        { header: "Tanggal", key: "date", width: 70, align: "center" },
+        { header: "Shift", key: "shift_name", width: 65 },
+        { header: "Masuk", key: "in_time", width: 50, align: "center" },
+        { header: "Pulang", key: "out_time", width: 50, align: "center" },
+        { header: "Terlambat", key: "late_label", width: 60, align: "right" },
+        { header: "Lembur", key: "overtime_label", width: 55, align: "right" },
+        { header: "Jam Kerja", key: "work_label", width: 55, align: "right" },
+        { header: "Status", key: "status_label", width: 75 },
+      ],
+      rows, filename: `rekap-kehadiran-${from}-${to}`,
+    };
+  }
+
+  const date = from;
+  const rows = dailyRecap(employees, date).map(decorate);
   return {
     key: "daily", title: "Rekap Harian Kehadiran", subtitle: `Tanggal ${date}`,
     meta: [`Total karyawan: ${rows.length}`, `Dibuat: ${new Date().toISOString()}`, `Perusahaan: ${setting("company_name")}`],
@@ -111,14 +144,13 @@ function buildRangeRows(ctx: any, kind: "late" | "overtime"): Bundle {
   const rows: any[] = [];
   const maxDays = 92;
   const dates = eachDate(from, to, maxDays);
-  for (const e of employees) {
-    for (const d of dates) {
-      const rec = dailyRecap([e], d)[0];
+  for (const d of dates) {
+    for (const rec of dailyRecap(employees, d)) {
       if (kind === "late" && rec.late_minutes > 0) {
-        rows.push({ nip: e.nip, name: e.name, department: e.department_name ?? "-", date: d, shift: rec.shift_name, in_time: rec.in_time ?? "-", late_minutes: rec.late_minutes, note: rec.note ?? "" });
+        rows.push({ nip: rec.nip, name: rec.name, department: rec.department ?? "-", date: d, shift: rec.shift_name, in_time: rec.in_time ?? "-", late_minutes: rec.late_minutes, note: rec.note ?? "" });
       }
       if (kind === "overtime" && rec.overtime_minutes > 0) {
-        rows.push({ nip: e.nip, name: e.name, department: e.department_name ?? "-", date: d, in_time: rec.in_time ?? "-", out_time: rec.out_time ?? "-", overtime_label: fmtMin(rec.overtime_minutes), work_label: fmtMin(rec.work_minutes) });
+        rows.push({ nip: rec.nip, name: rec.name, department: rec.department ?? "-", date: d, in_time: rec.in_time ?? "-", out_time: rec.out_time ?? "-", overtime_label: fmtMin(rec.overtime_minutes), work_label: fmtMin(rec.work_minutes) });
       }
     }
   }
@@ -148,10 +180,9 @@ function buildAbsent(ctx: any): Bundle {
   const to = ctx.query.get("to") || localDate(new Date(), "Asia/Jakarta");
   const employees = visibleEmployees(ctx, resolveScope(ctx));
   const rows: any[] = [];
-  for (const e of employees) {
-    for (const d of eachDate(from, to, 92)) {
-      const rec = dailyRecap([e], d)[0];
-      if (rec.status === "absent") rows.push({ nip: e.nip, name: e.name, department: e.department_name ?? "-", date: d, shift: rec.shift_name, note: rec.note ?? "Tidak ada absensi" });
+  for (const d of eachDate(from, to, 92)) {
+    for (const rec of dailyRecap(employees, d)) {
+      if (rec.status === "absent") rows.push({ nip: rec.nip, name: rec.name, department: rec.department ?? "-", date: d, shift: rec.shift_name, note: rec.note ?? "Tidak ada absensi" });
     }
   }
   return {
@@ -170,23 +201,28 @@ function buildPayroll(ctx: any): Bundle {
   const from = ctx.query.get("from") || monthRange(new Date().toISOString().slice(0, 7)).start;
   const to = ctx.query.get("to") || monthRange(new Date().toISOString().slice(0, 7)).end;
   const employees = visibleEmployees(ctx, resolveScope(ctx));
-  const rows = employees.map((e) => {
-    let present = 0, lateDays = 0, absentDays = 0, leaveDays = 0, workMinutes = 0, overtimeMinutes = 0, lateMinutes = 0;
-    for (const d of eachDate(from, to, 92)) {
-      const r = dailyRecap([e], d)[0];
-      if (r.in_time) present++;
-      if (r.late_minutes > 0) { lateDays++; lateMinutes += r.late_minutes; }
-      if (r.status === "absent") absentDays++;
-      if (r.status === "leave") leaveDays++;
-      workMinutes += r.work_minutes;
-      overtimeMinutes += r.overtime_minutes;
+  const acc = new Map<number, { present: number; lateDays: number; absentDays: number; leaveDays: number; workMinutes: number; overtimeMinutes: number; lateMinutes: number }>();
+  for (const e of employees) acc.set(e.id, { present: 0, lateDays: 0, absentDays: 0, leaveDays: 0, workMinutes: 0, overtimeMinutes: 0, lateMinutes: 0 });
+  for (const d of eachDate(from, to, 92)) {
+    for (const r of dailyRecap(employees, d)) {
+      const a = acc.get(r.employee_id);
+      if (!a) continue;
+      if (r.in_time) a.present++;
+      if (r.late_minutes > 0) { a.lateDays++; a.lateMinutes += r.late_minutes; }
+      if (r.status === "absent") a.absentDays++;
+      if (r.status === "leave") a.leaveDays++;
+      a.workMinutes += r.work_minutes;
+      a.overtimeMinutes += r.overtime_minutes;
     }
+  }
+  const rows = employees.map((e) => {
+    const a = acc.get(e.id)!;
     return {
       nip: e.nip, name: e.name, department: e.department_name ?? "-",
-      present_days: present, late_days: lateDays, late_minutes: lateMinutes,
-      absent_days: absentDays, leave_days: leaveDays,
-      work_label: fmtMin(workMinutes), work_hours: Math.round((workMinutes / 60) * 100) / 100,
-      overtime_label: fmtMin(overtimeMinutes), overtime_hours: Math.round((overtimeMinutes / 60) * 100) / 100,
+      present_days: a.present, late_days: a.lateDays, late_minutes: a.lateMinutes,
+      absent_days: a.absentDays, leave_days: a.leaveDays,
+      work_label: fmtMin(a.workMinutes), work_hours: Math.round((a.workMinutes / 60) * 100) / 100,
+      overtime_label: fmtMin(a.overtimeMinutes), overtime_hours: Math.round((a.overtimeMinutes / 60) * 100) / 100,
     };
   });
   return {
@@ -322,7 +358,7 @@ reportRoutes.get("/api/reports/all/export", async (ctx) => {
 reportRoutes.get("/api/exports", async (ctx) => {
   const rows = all<any>(
     `SELECT * FROM export_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`, ctx.user!.id);
-  return ctx.json({ items: rows.map((r) => ({ ...r, download_url: r.status === "done" ? `/uploads/${r.file_path}` : null })) });
+  return ctx.json({ items: rows.map((r) => ({ ...r, download_url: r.status === "done" ? fileUrl(r.file_path) : null })) });
 }, { auth: "user" });
 
 reportRoutes.get("/api/exports/:id/download", async (ctx) => {
